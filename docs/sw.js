@@ -8,7 +8,7 @@
  *   fonts      saved the first time they load, then always from the saved copy
  * Online play still needs a connection: WebSockets never pass through here.
  */
-const BUILD = 'f0c6e10e1cfe';
+const BUILD = 'ca48f9793334';
 const CACHE = 'leaky-' + BUILD;
 const FONTS = 'leaky-fonts-1';
 const SHELL = ['./', 'icon.svg', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png', 'manifest.webmanifest'];

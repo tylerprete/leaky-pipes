@@ -2853,9 +2853,10 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
     if (!ui.sel || !isHumanTurn()) return [];
     const g = G();
     const key = [ui.sel, g.turn, g.seq, g.phase].join('|');
-    if (ui._mv && ui._mv.key === key) return ui._mv.list;
+    // the game too: card ids and turn numbers repeat from one game to the next
+    if (ui._mv && ui._mv.g === g && ui._mv.key === key) return ui._mv.list;
     const list = LP.legalMoves(g, g.turn, ui.sel).filter((m) => m.type !== 'discard');
-    ui._mv = { key, list };
+    ui._mv = { g, key, list };
     return list;
   }
   // A leaky card that can replace an opponent's good pipe: the stronger play, so it is shown first.
