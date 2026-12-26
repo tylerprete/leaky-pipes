@@ -33,13 +33,15 @@ npm run server        # http://localhost:8787 serves the page and the game socke
 
 - The server runs the same rules engine, checks every move, plays computer seats, and sends each player only their own hand.
 - One person creates a game and shares the 4-letter code or invite link. Up to 4 seats, any mix of people and computers.
+- Open games: the host can switch on "Open to anyone" in the waiting room (off by default, remembered). The game then shows in the Open games list on everyone's online sheet, with a Join button, until it starts, fills up, or nobody has been there for 3 minutes. The list shows a made-up label ("Copper Elbow"), the code, seat colors and the table, never names. A player the host removes from an open game can't rejoin it for 10 minutes. The list lives in `server/lobby.js`: in memory on the Node server, one `Lobby` Durable Object on Cloudflare. Servers without it simply hide the section.
+- An invite link looks the game up first ("2 of 4 seats taken, Classic table"), and says at once if it's gone, full or started.
 - A dropped player keeps their seat: reopening the page resumes it. After 30 seconds away on their turn, a computer plays for them until they return.
 - On the Node server, games live in memory, so a restart ends them and it must run as a single instance. The Cloudflare version saves each room and has neither limit.
 - Players can send each other quick reactions during a game.
 - To make the GitHub Pages copy offer online play, bake the address in: `LEAKY_SERVER=wss://your-host npm run build`. A `?server=wss://your-host` link also works without rebuilding.
-- Settings: `PORT`, `MAX_ROOMS` (500), `AWAY_MS` (30000), `BOT_MS` (900).
+- Settings: `PORT`, `MAX_ROOMS` (500), `AWAY_MS` (30000), `BOT_MS` (900), `LOBBY_TTL_MS` (180000), `NO_LOBBY` (1 turns the Open games list off, to test older servers).
 
-Test: `node test/colors.js` picks colors locally and online and checks the shared table's tints. Test: `node test/online.js` plays a full game with two browsers and a computer, including a reaction, a disconnect and a resume.
+Test: `node test/colors.js` picks colors locally and online and checks the shared table's tints. Test: `node test/opengames.js` lists a game, finds and joins it from another browser, checks invite links, expiry and an older server. Test: `node test/online.js` plays a full game with two browsers and a computer, including a reaction, a disconnect and a resume.
 
 ## Offline
 
@@ -51,6 +53,7 @@ After one visit the game opens with no connection, for games against the compute
 - `src/bot.js`: computer players. A heuristic scorer (Easy/Normal) and a lookahead search (Hard). In the page, Hard runs in a Web Worker built from the engine and bot code already inlined there, so the page stays responsive while it thinks; if the worker can't run, the move is worked out on the page as before.
 - `src/ui.js`, `src/style.css`, `src/page.html`: the single-page game
 - `server/room.js`: the online room logic (seats, hidden hands, computer seats, reconnects)
+- `server/lobby.js`: the Open games list (entries, expiry, what watchers see)
 - `server/server.js`, `cloudflare/worker.js`: the two hosts for it
 - `bots/v1.js`: the first bot, kept as a baseline
 - `tools/arena.js`: self-play arena (seat-rotated matches with confidence intervals). Env: `TABLE`, `DECK`, `LAYOUT`.
