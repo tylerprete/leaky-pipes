@@ -8,6 +8,8 @@
  *   io.timer(ms | null)  call room.onTimer() once after ms (replacing any earlier timer)
  *   io.now()             current time in ms
  *   io.token()           a fresh secret for a seat
+ *   io.addr(conn)        optional: the connection's network address (to keep a removed player
+ *                        out of an open room for a while); hosts without it skip that check
  *
  * `conn` is any string id the host uses for a connection. Everything in room.s is plain data,
  * so the host can save it with room.save() and bring it back with Room.load().
@@ -20,6 +22,17 @@ const BOT_NAMES = ['Rusty', 'Faucet', 'Gasket'];
 const LEVELS = ['easy', 'normal', 'hard'];
 const REACTIONS = 8; // how many reactions the page offers (src/ui.js)
 const pick = (v, list, d) => (list.includes(v) ? v : d);
+const BAN_MS = 10 * 60 * 1000; // a player removed from an open game can't rejoin it for this long
+
+// The name an open game goes by in the public list: made from its code, so no typed text is shown
+// to strangers. The code is shown beside it, so two games with the same label are still told apart.
+const LABEL_A = ['Copper', 'Brass', 'Iron', 'Silver', 'Golden', 'Rusty', 'Shiny', 'Steady', 'Bubbly', 'Misty', 'Sunny', 'Frosty', 'Lucky', 'Speedy', 'Mossy', 'Breezy'];
+const LABEL_B = ['Elbow', 'Valve', 'Faucet', 'Gasket', 'Wrench', 'Drain', 'Spout', 'Nozzle', 'Tap', 'Pump', 'Hose', 'Sprinkler', 'Bucket', 'Fountain', 'Puddle', 'Gutter'];
+function label(code) {
+  let h = 7;
+  for (const ch of String(code)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return LABEL_A[h % 16] + ' ' + LABEL_B[(h >>> 4) % 16];
+}
 
 class Room {
   constructor(io, code, cfg) {
@@ -32,7 +45,9 @@ class Room {
     this.reacted = {}; // connection -> when it last sent a reaction
     this.job = null; // a Hard search in progress (kept in memory only; losing it costs one weaker move)
     this.game = null; // live engine game (unpacked)
-    this.s = { code, seats: [], host: 0, played: 0, opts: null, touched: io.now(), created: false };
+    // open: listed in the public Open games list. listed: what the lobby was last told (JSON), so a
+    // host only calls the lobby when that changes. bans: [{addr, until}] removed from an open game.
+    this.s = { code, seats: [], host: 0, played: 0, opts: null, touched: io.now(), created: false, open: false, listed: null, bans: [] };
   }
 
   // ---- persistence ----
@@ -41,7 +56,7 @@ class Room {
   }
   static load(io, data, cfg) {
     const r = new Room(io, data.code, cfg);
-    r.s = Object.assign({}, data);
+    r.s = Object.assign({ open: false, listed: null, bans: [] }, data); // older rooms lack the last three
     delete r.s.game;
     r.game = data.game ? LP.unpackGame(data.game) : null;
     // rooms saved before seats had colors get the defaults, in seat order
@@ -90,8 +105,33 @@ class Room {
   }
   info(seat) {
     const s = this.s;
-    return { t: 'room', code: s.code, seat, host: s.host, started: !!this.game, opts: s.opts, seats: s.seats.map((x) => ({ name: x.name, kind: x.kind, color: x.color, online: x.kind === 'bot' || !!x.conn })) };
+    return { t: 'room', code: s.code, seat, host: s.host, started: !!this.game, open: !!s.open, opts: s.opts, seats: s.seats.map((x) => ({ name: x.name, kind: x.kind, color: x.color, online: x.kind === 'bot' || !!x.conn })) };
   }
+  // ---- the public Open games list ----
+  // This room's entry in the list, or null if it doesn't belong there: only an open game that is
+  // waiting, has a free seat and has a person actually there. No names: a label made from the code.
+  listing() {
+    const s = this.s;
+    if (!s.created || !s.open || this.game || s.seats.length >= 4 || !s.seats.some((x) => x.kind !== 'bot' && x.conn)) return null;
+    return { code: s.code, label: label(s.code), seats: s.seats.map((x) => ({ color: x.color, kind: x.kind === 'bot' ? 'bot' : 'human' })), opts: { table: s.opts.table, deck: s.opts.deck } };
+  }
+  // What the host should tell the lobby now: { set: entry }, { drop: true }, or null for nothing.
+  // `again` re-sends an unchanged entry (a keep-alive: the lobby forgets entries it doesn't hear about).
+  listingUpdate(again) {
+    const e = this.listing();
+    const j = e ? JSON.stringify(e) : null;
+    if (j === (this.s.listed || null) && !(again && e)) return null;
+    this.s.listed = j;
+    return e ? { set: e } : { drop: true };
+  }
+  banned(conn) {
+    const s = this.s;
+    const now = this.io.now();
+    s.bans = (s.bans || []).filter((b) => b.until > now);
+    const a = this.io.addr ? this.io.addr(conn) : '';
+    return !!a && s.bans.some((b) => b.addr === a);
+  }
+
   // What one seat is allowed to see: everyone else's hand and the deck are hidden.
   view(seat) {
     const g = this.game;
@@ -244,6 +284,13 @@ class Room {
       io.send(conn, { t: 'joined', code: s.code, token });
       return this.broadcast(null);
     }
+    if (msg.t === 'peek') {
+      // a look at the game before joining (an invite link): seats nobody, changes nothing
+      if (seat >= 0) return 'quiet';
+      const why = !s.created ? 'gone' : this.game ? 'started' : s.seats.length >= 4 ? 'full' : null;
+      io.send(conn, { t: 'peek', code: s.code, ok: !why, why, label: label(s.code), seats: s.created ? s.seats.length : 0, opts: s.created ? { table: s.opts.table, deck: s.opts.deck } : null });
+      return 'quiet';
+    }
     if (msg.t === 'join' || msg.t === 'resume') {
       if (!s.created) return io.send(conn, { t: 'gone', text: "That game code doesn't exist (or the game has ended)." });
       if (seat >= 0) return;
@@ -265,6 +312,7 @@ class Room {
       }
       if (this.game) return fail('That game has already started.');
       if (s.seats.length >= 4) return fail('That game is full.');
+      if (s.open && this.banned(conn)) return fail('The host removed you from this game.');
       const token = io.token();
       s.seats.push({ name: this.cleanName(msg.name, 'Player ' + (s.seats.length + 1)), kind: 'human', color: this.colorFor(msg.color), conn, token });
       io.send(conn, { t: 'joined', code: s.code, token });
@@ -274,6 +322,13 @@ class Room {
     if (seat < 0) return fail('Join a game first.');
     const isHost = seat === s.host;
 
+    if (msg.t === 'open' && isHost && !this.game) {
+      // list the game in Open games, or take it off
+      if (!!msg.on === !!s.open) return 'quiet';
+      s.open = !!msg.on;
+      return this.broadcast(null);
+    }
+    if (msg.t === 'here') return s.open && !this.game ? 'relist' : 'quiet'; // the host's page, keeping a listed game in the list
     if (msg.t === 'opts' && isHost && !this.game) {
       s.opts = this.opts(msg.opts, s.opts);
       return this.broadcast(null);
@@ -306,6 +361,8 @@ class Room {
       const x = s.seats[k];
       if (!x || k === s.host) return;
       if (x.conn) {
+        const a = s.open && io.addr ? io.addr(x.conn) : '';
+        if (a) s.bans = (s.bans || []).concat({ addr: a, until: io.now() + BAN_MS }).slice(-20);
         io.send(x.conn, { t: 'gone', text: 'The host removed you from the game.' });
         io.close(x.conn);
       }
@@ -365,4 +422,4 @@ class Room {
   }
 }
 
-module.exports = { Room };
+module.exports = { Room, label };

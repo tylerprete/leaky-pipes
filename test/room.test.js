@@ -434,4 +434,126 @@ test('colors: fillColors keeps good picks, fixes duplicates and unknowns', () =>
   assert.strictEqual(new Set(LP.COLOR_IDS).size, LP.COLORS.length);
 });
 
+// ---- Open games: the public list, invite-link look-ups, keeping removed players out
+const openRoom = () => {
+  const h = host();
+  h.say('a', { t: 'create', name: 'Ann', opts: { table: 'endless', deck: 'classic' } });
+  return h;
+};
+
+test('open games: only a waiting, open game with a free seat and a person there is listed', () => {
+  const h = openRoom();
+  assert.strictEqual(h.room.listing(), null, 'private by default');
+  assert.strictEqual(h.last('a', 'room').open, false, 'room info says whether it is open');
+  h.say('a', { t: 'open', on: true });
+  assert.strictEqual(h.last('a', 'room').open, true);
+  const e = h.room.listing();
+  assert.strictEqual(e.code, 'ABCD');
+  assert.ok(/^[A-Z][a-z]+ [A-Z][a-z]+$/.test(e.label), 'a made-up label: ' + e.label);
+  assert.deepStrictEqual(e.opts, { table: 'endless', deck: 'classic' });
+  assert.deepStrictEqual(e.seats, [{ color: h.room.s.seats[0].color, kind: 'human' }]);
+  assert.ok(!JSON.stringify(e).includes('Ann'), 'no names in the list');
+  h.say('a', { t: 'addbot' });
+  h.say('b', { t: 'join', name: 'Bob' });
+  h.say('a', { t: 'addbot' });
+  assert.strictEqual(h.room.listing(), null, 'full');
+  h.say('a', { t: 'remove', seat: 3 });
+  assert.ok(h.room.listing(), 'a seat is free again');
+  h.room.onClose('a', false);
+  h.room.onClose('b', false);
+  assert.ok(h.room.empty, 'computers alone do not keep a room');
+});
+
+test('open games: away players do not keep a game listed; starting takes it off', () => {
+  const h = twoPlayers();
+  h.say('a', { t: 'again' });
+  assert.strictEqual(h.room.listing(), null);
+  const k = openRoom();
+  k.say('a', { t: 'open', on: true });
+  k.say('a', { t: 'addbot' });
+  k.room.s.seats[0].conn = null; // the host's connection dropped (a phone asleep, say)
+  assert.strictEqual(k.room.listing(), null);
+  k.room.s.seats[0].conn = 'a';
+  k.say('a', { t: 'start' });
+  assert.strictEqual(k.room.listing(), null, 'started');
+  k.say('a', { t: 'open', on: false });
+  assert.strictEqual(k.room.s.open, true, 'no changes once the game has started');
+});
+
+test('open games: only the host can open a game; listingUpdate reports changes once', () => {
+  const h = openRoom();
+  h.say('b', { t: 'join', name: 'Bob' });
+  h.say('b', { t: 'open', on: true });
+  assert.strictEqual(h.room.s.open, false, 'not the host');
+  assert.strictEqual(h.room.listingUpdate(), null, 'nothing to tell the lobby');
+  h.say('a', { t: 'open', on: true });
+  const u = h.room.listingUpdate();
+  assert.ok(u.set && u.set.code === 'ABCD');
+  assert.strictEqual(h.room.listingUpdate(), null, 'unchanged');
+  assert.ok(h.room.listingUpdate(true).set, 'a keep-alive re-sends it');
+  assert.strictEqual(h.say('a', { t: 'here' }), 'relist');
+  assert.strictEqual(h.say('a', { t: 'open', on: true }), 'quiet', 'already open');
+  h.say('a', { t: 'open', on: false });
+  assert.deepStrictEqual(h.room.listingUpdate(), { drop: true });
+  assert.strictEqual(h.room.listingUpdate(), null);
+  assert.strictEqual(h.say('a', { t: 'here' }), 'quiet', 'nothing to keep alive');
+  assert.notStrictEqual(h.say('x', { t: 'here' }), 'relist', 'no seat, no keep-alive');
+});
+
+test('peek: a look at a game seats nobody and says whether you can join', () => {
+  const h = host();
+  assert.strictEqual(h.say('x', { t: 'peek' }), 'quiet');
+  assert.deepStrictEqual([h.last('x', 'peek').ok, h.last('x', 'peek').why], [false, 'gone']);
+  h.say('a', { t: 'create', name: 'Ann', opts: { table: 'shared' } });
+  h.say('x', { t: 'peek' });
+  const p = h.last('x', 'peek');
+  assert.deepStrictEqual([p.ok, p.seats, p.opts.table, p.code], [true, 1, 'shared', 'ABCD']);
+  assert.ok(!JSON.stringify(p).includes('Ann'));
+  assert.strictEqual(h.room.s.seats.length, 1, 'nobody was seated');
+  h.say('a', { t: 'addbot' });
+  h.say('a', { t: 'addbot' });
+  h.say('a', { t: 'addbot' });
+  h.say('x', { t: 'peek' });
+  assert.strictEqual(h.last('x', 'peek').why, 'full');
+  h.say('a', { t: 'start' });
+  h.say('x', { t: 'peek' });
+  assert.strictEqual(h.last('x', 'peek').why, 'started');
+});
+
+test('a player removed from an open game is kept out for ten minutes, by network address', () => {
+  const h = openRoom();
+  const addr = { a: '1.1.1.1', b: '2.2.2.2', b2: '2.2.2.2', c: '3.3.3.3' };
+  h.io.addr = (c) => addr[c] || '';
+  h.say('a', { t: 'open', on: true });
+  h.say('b', { t: 'join', name: 'Bob' });
+  h.say('a', { t: 'remove', seat: 1 });
+  h.say('b2', { t: 'join', name: 'Bob' });
+  assert.strictEqual(h.room.seatOf('b2'), -1);
+  assert.ok(/removed/.test(h.last('b2', 'error').text));
+  h.say('c', { t: 'join', name: 'Cy' });
+  assert.strictEqual(h.room.seatOf('c'), 1, 'someone else can join');
+  h.clock += 10 * 60 * 1000 + 1;
+  h.say('b2', { t: 'join', name: 'Bob' });
+  assert.strictEqual(h.room.seatOf('b2'), 2, 'welcome back after ten minutes');
+  // a private game (friends, by code) keeps nobody out
+  const k = openRoom();
+  k.io.addr = (c) => addr[c] || '';
+  k.say('b', { t: 'join', name: 'Bob' });
+  k.say('a', { t: 'remove', seat: 1 });
+  k.say('b2', { t: 'join', name: 'Bob' });
+  assert.strictEqual(k.room.seatOf('b2'), 1);
+});
+
+test('open games: rooms saved before the list existed load as private', () => {
+  const h = openRoom();
+  const old = JSON.parse(JSON.stringify(h.room.save()));
+  delete old.open;
+  delete old.listed;
+  delete old.bans;
+  const r = Room.load(h.io, old);
+  assert.strictEqual(r.s.open, false);
+  assert.strictEqual(r.listing(), null);
+  assert.strictEqual(r.info(0).open, false);
+});
+
 console.log(`\n${passed} passed`);
