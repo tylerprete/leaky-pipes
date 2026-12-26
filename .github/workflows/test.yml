@@ -25,7 +25,7 @@ jobs:
       fail-fast: false
       matrix:
         tests:
-          - smoke pnp events valve landscape
+          - smoke pnp events valve landscape lesson
           - drag drag2 wrenchcard offline colors
           - online opengames waiting
           - hard-thread

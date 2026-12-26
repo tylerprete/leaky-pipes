@@ -527,6 +527,16 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
 .waitrow .btn { min-height: 44px; }
 #overlay.still .sheet { animation: none; }
 
+/* ---------- the guided first game ---------- */
+.firsttime { display: flex; align-items: center; gap: 12px; margin: 10px 0 14px; padding: 12px; border: 1px solid var(--water); border-radius: 12px; background: #1d2f3d; }
+.firsttime p { margin: 0; flex: 1; }
+.firsttime .btn { flex: none; }
+.coach { min-height: 88px; padding: 8px 12px; border-left: 4px solid #f4c95d; border-radius: 10px; background: #26343f; cursor: default; }
+.coach .n { font-size: 12px; font-weight: 600; color: #f4c95d; }
+.coach .prompt { font-weight: 500; font-size: 16px; line-height: 1.35; }
+@media (max-width: 560px) { .coach { min-height: 104px; } } /* room for three lines, so the table keeps its size */
+.btn.hinted { box-shadow: 0 0 0 3px #f4c95d; }
+
 /* ---------- a phone held sideways ----------
    Too short to stack everything: the table takes the full height on the left, and the players,
    messages, hand and buttons share a column on the right. Row heights stay fixed as messages come
@@ -570,6 +580,15 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
   .status { display: block; height: 68px; min-height: 0; overflow: hidden; font-size: 13px; line-height: 16px; }
   .status .prompt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
   .status .log { font-size: 12px; }
+  /* waiting for a quiet player: one line and the buttons */
+  .status:has(.waitrow) .prompt { -webkit-line-clamp: 1; }
+  .status:has(.waitrow) .log { display: none; }
+  .waitrow { flex-wrap: nowrap; margin: 3px 0 0; }
+  .waitrow .btn { flex: 0 1 auto; min-width: 0; padding: 2px 10px; font-size: 13px; line-height: 1.15; overflow: hidden; }
+  /* the guided game: the whole instruction has to fit */
+  .status:has(.coach) { height: 104px; }
+  .coach { height: 100%; min-height: 0; padding: 4px 10px; }
+  .coach .prompt { display: block; font-size: 14px; line-height: 17px; }
 
   .hand { --card: min(66px, 16vh, calc((46vw - 30px) / 6)); gap: 4px; min-height: calc(var(--card) * 1.4 + 10px); }
   /* sized for six cards, so drawing one doesn't resize the rest */
@@ -1690,6 +1709,7 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
     west: 0, // pull toward a left-heading line near the finish (set per table below)
     westWithin: 4,
     noise: 0,
+    mercy: 0, // chance each turn of not even looking at leaks to spring (Easy)
   };
 
   const CAP = 30; // stand-in for "can't finish"
@@ -1947,7 +1967,8 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
       const me = game.players[p];
       if (game.phase === 'wrenchDiscard') return { type: 'discard', cardId: worstCard(game, p, me.hand, me.board, me.wrenches) };
       if (!me.hand.length) return LP.legalMoves(game, p).find((m) => m.type === 'wrench') || { type: 'pass' };
-      const scored = scoreMoves(game, p);
+      let scored = scoreMoves(game, p);
+      if (P.mercy && LP.nextRand(game) < P.mercy) scored = scored.filter((x) => x.m.target == null || x.m.target === p);
       let best = null;
       for (const x of scored) if (!best || x.score > best.score) best = x;
       return best ? best.m : { type: 'discard', cardId: me.hand[0].id };
@@ -2264,7 +2285,8 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
   }
 
   const LEVELS = {
-    easy: { noise: 1.6, fit: 0.2, atk: 0.5, exposed: 0, race: 0 },
+    // Gentle on purpose: it plays loosely and mostly leaves other pipelines alone (tools/levels.js)
+    easy: { noise: 3.2, fit: 0.2, atk: 0.5, exposed: 0, race: 0, ammo: 0, mercy: 0.8 },
     normal: { noise: 0.5 },
     hard: { search: true },
   };
@@ -2279,6 +2301,119 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.LP = Object.assign(root.LP || {}, { bot: api });
+})(typeof window !== 'undefined' ? window : globalThis);
+
+</script>
+<script>
+/* The guided first game: a short, fixed game against Rusty that teaches by doing.
+ *
+ * It runs on the real engine with a stacked deck. Each of your turns has one card to play and
+ * Rusty's moves are written down here, so it always goes the same way: build, turn a card, fix a
+ * leak, spring one, use a wrench, win. The page shows the words and marks the card and the spot.
+ */
+(function (root) {
+  'use strict';
+  const LP = typeof module !== 'undefined' && module.exports ? require('./engine.js') : root.LP;
+
+  const NEED = 5; // pipes to win here; a real two-player game needs 12
+
+  // Cards by what they are. Hands are what each player starts with; draws come in turn order.
+  const HAND = ['iron H', 'iron L2', 'leaky H', 'cap', 'copper T1'];
+  const DRAWS = ['leaky L1', 'copper V', 'iron L2', 'cap', 'iron T2', 'iron V', 'copper H'];
+  const BOT_HAND = ['copper H', 'leaky V', 'copper H', 'leaky L2', 'cap'];
+  const BOT_DRAWS = ['iron L1', 'copper L1', 'iron V', 'iron L2', 'copper V', 'iron L1', 'copper V'];
+
+  // Your turns, in order. x, y: the spot, counted from your valve. `picked` replaces `text` once
+  // the card (or the Wrench button) is chosen.
+  const STEPS = [
+    { type: 'pipe', card: 'iron H', x: -1, y: 0,
+      text: 'The red handle is your valve. Water starts there, and you build a line of pipes from it. Tap the glowing card.',
+      picked: 'Now tap the marked spot next to your valve. You can also drag cards there.' },
+    { type: 'pipe', card: 'iron L2', x: -2, y: 0, flip: true,
+      text: 'You play one card a turn, and pipes have to join up. This time you need a bend. Tap the glowing card.',
+      picked: 'It’s the wrong way up. Tap the card again to turn it over, then tap the marked spot.',
+      turned: 'That fits. Tap the marked spot.' },
+    { type: 'cover', card: 'copper V', x: -2, y: 1,
+      text: 'Rusty put a leaky pipe on your line! You can’t build until it’s fixed. A good pipe of the same shape will do it. Tap the glowing card.',
+      picked: 'Tap the leak to cover it. The new pipe counts toward your line.' },
+    { type: 'pipe', card: 'leaky H', x: -3, y: 0, theirs: true,
+      text: 'All fixed. Now get Rusty back! The glowing card is a leaky pipe, and those go on other players’ lines. Tap it.',
+      picked: 'This is Rusty’s line. Tap the marked spot at the end of it.' },
+    { type: 'pipe', card: 'iron L2', x: -2, y: 2, flip: false,
+      text: 'Rusty had to spend a turn and a wrench to fix that. Keep building: this bend points your line left again.',
+      picked: 'Tap the marked spot.' },
+    { type: 'wrench', x: -2, y: 2,
+      text: 'Another leak, and none of your cards match it. You have two wrenches for times like this. Tap Wrench.',
+      picked: 'Now tap the leak.',
+      discard: 'Fixed! After using a wrench you throw one card away. Tap any card, then tap Discard.' },
+    { type: 'pipe', card: 'copper H', x: -3, y: 2,
+      text: 'One more pipe and your line is long enough. When it ends pointing left or right, away from your valve, the spout goes on by itself.',
+      picked: 'Tap the marked spot and let the water run!' },
+  ];
+  const BOT_STEPS = [
+    { type: 'pipe', card: 'copper H', x: -1, y: 0 },
+    { type: 'pipe', card: 'leaky V', x: -2, y: 1, theirs: true },
+    { type: 'pipe', card: 'copper H', x: -2, y: 0 },
+    { type: 'wrench', x: -3, y: 0 },
+    { type: 'cover', card: 'leaky L2', x: -2, y: 2, theirs: true, flip: false },
+    { type: 'pipe', card: 'iron L2', x: -4, y: 0, flip: true },
+  ];
+
+  const nameOf = (c) => (c.kind === 'pipe' ? c.mat + ' ' + c.shape : c.kind === 'cap' && LP.capHasLeak(c) ? 'leaky cap' : c.kind);
+
+  function newGame(name) {
+    const g = LP.newGame({ players: [{ name: name || 'You', kind: 'human', color: 'blue' }, { name: 'Rusty', kind: 'bot', color: 'orange' }], table: 'endless', deck: 'tuned', seed: 1, firstDraw: false });
+    const pool = g.deck.concat(g.players[0].hand, g.players[1].hand);
+    const take = (what) => pool.splice(pool.findIndex((c) => nameOf(c) === what), 1)[0];
+    g.players[0].hand = HAND.map(take);
+    g.players[1].hand = BOT_HAND.map(take);
+    const mine = DRAWS.map(take);
+    const theirs = BOT_DRAWS.map(take);
+    const order = [];
+    mine.forEach((c, k) => order.push(c, theirs[k]));
+    g.deck = pool.concat(order.reverse()); // cards are drawn from the end
+    const first = g.deck.pop();
+    g.players[0].hand.push(first);
+    g.drawn = first.id;
+    g.required = NEED;
+    g.lesson = true;
+    return g;
+  }
+
+  // The turn a step belongs to: yours are turns 1, 3, 5…, Rusty's 2, 4, 6…
+  const stepNo = (g) => Math.floor((g.turns - 1) / 2);
+
+  function moveFor(g, p, step) {
+    const target = step.theirs ? 1 - p : p;
+    const b = g.players[target].board;
+    const m = { type: step.type, target, i: b.valve + step.x + step.y * b.w };
+    if (!step.card) return m;
+    m.cardId = g.players[p].hand.find((c) => nameOf(c) === step.card).id;
+    m.flip = !!step.flip;
+    return m;
+  }
+  // What the player should do now: { n, of, step, move }. While finishing a wrench repair,
+  // move is null: any card may be discarded.
+  function current(g) {
+    if (g.phase === 'over' || g.turn !== 0) return null;
+    const n = stepNo(g);
+    const step = STEPS[n];
+    return { n: n + 1, of: STEPS.length, step, move: g.phase === 'wrenchDiscard' ? null : moveFor(g, 0, step) };
+  }
+  function allows(g, m) {
+    const c = current(g);
+    if (!c) return false;
+    if (!c.move) return m.type === 'discard';
+    return m.type === c.move.type && m.cardId === c.move.cardId && m.i === c.move.i;
+  }
+  function botMove(g) {
+    if (g.phase === 'wrenchDiscard') return { type: 'discard', cardId: g.players[1].hand.find((c) => c.kind === 'cap').id };
+    return moveFor(g, 1, BOT_STEPS[stepNo(g)]);
+  }
+
+  const api = { newGame, current, allows, botMove, STEPS, NEED };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.LP = Object.assign(root.LP || {}, { lesson: api });
 })(typeof window !== 'undefined' ? window : globalThis);
 
 </script>
@@ -2307,8 +2442,10 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
       { name: 'Rusty', kind: 'bot' },
     ],
     level: 'normal',
-    table: 'classic',
+    table: 'endless',
+    tableSet: false, // the table was picked here, not just the default of the day
     deck: 'tuned',
+    learned: false, // has played before, or finished the guided first game
     sound: true,
     view: 0,
     viewer: 0,
@@ -2337,15 +2474,22 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
     const pr = JSON.parse(localStorage.getItem(PREF_KEY) || '{}');
     if (typeof pr.sound === 'boolean') ui.sound = pr.sound;
     if (pr.level) ui.level = pr.level;
-    if (pr.table) ui.table = pr.table;
+    // Classic used to be the default and was saved along with any other setting, so an older
+    // saved Classic doesn't mean it was picked: those players move to today's default too.
+    if (pr.table && (pr.tableSet || pr.table !== 'classic')) {
+      ui.table = pr.table;
+      ui.tableSet = true;
+    }
     if (pr.deck) ui.deck = pr.deck;
     if (pr.color) ui.color = pr.color; // your favorite: asked for when you sit down
+    // Anyone with settings, a game or a name saved from before the guided game has played already.
+    ui.learned = 'learned' in pr ? !!pr.learned : !!(localStorage.getItem(PREF_KEY) || localStorage.getItem(SAVE_KEY) || localStorage.getItem('leaky-pipes-name'));
   } catch (e) {
     /* no storage */
   }
   function savePrefs() {
     try {
-      localStorage.setItem(PREF_KEY, JSON.stringify({ sound: ui.sound, level: ui.level, table: ui.table, deck: ui.deck, color: ui.color }));
+      localStorage.setItem(PREF_KEY, JSON.stringify({ sound: ui.sound, level: ui.level, table: ui.table, tableSet: ui.tableSet, deck: ui.deck, color: ui.color, learned: ui.learned }));
     } catch (e) {
       /* no storage */
     }
@@ -2585,7 +2729,7 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
 
   // ---------------------------------------------------------------- persistence
   function save() {
-    if (ui.net) return; // online games live on the server
+    if (ui.net || lesson()) return; // online games live on the server; the guided game isn't kept
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify({ game: ui.game, seats: ui.seats, viewer: ui.viewer, level: ui.level, since: ui.since }, (k, v) => (k === 'lastAct' || k === 'prevAct' ? undefined : v)));
     } catch (e) {
@@ -2607,6 +2751,7 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
   // ---------------------------------------------------------------- helpers
   const G = () => ui.game || ui.demo;
   const live = () => !!ui.game;
+  const lesson = () => !!(ui.game && ui.game.lesson);
   const humans = () => G().players.filter((p) => p.kind === 'human').length;
   const isHumanTurn = () => live() && G().phase !== 'over' && G().players[G().turn].kind === 'human' && !ui.modal && !ui.busy;
   const botFor = (level) => ui.bots[level] || (ui.bots[level] = LP.bot.forLevel(level));
@@ -3270,6 +3415,7 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
       $('status').innerHTML = '';
       return;
     }
+    if (lesson()) return renderCoach();
     const cur = g.players[g.turn];
     let prompt;
     if (g.phase === 'over') prompt = g.winner >= 0 ? `${g.players[g.winner].name} connected the spout.` : 'Game over.';
@@ -3333,6 +3479,26 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
     return `<div class="waitrow"><button type="button" class="btn tiny" data-act="net-nudge" ${Date.now() - (n.nudgedAt || 0) < 10000 ? 'disabled' : ''}>Nudge ${esc(pl.name)}</button>${idle >= COVER_AFTER ? '<button type="button" class="btn tiny" data-act="net-cover">Let a computer play this turn</button>' : ''}</div>`;
   }
 
+  // The guided first game talks you through each turn here (src/lesson.js has the words).
+  function renderCoach() {
+    const g = G();
+    const c = LP.lesson.current(g);
+    let text;
+    if (g.phase === 'over') text = 'The water reaches your spout. You win!';
+    else if (!c) text = 'Rusty is playing…';
+    else if (!c.move) text = c.step.discard;
+    else if (ui.wrench) text = c.step.picked;
+    else if (c.move.cardId && ui.sel === c.move.cardId) text = c.step.turned && !!ui.flips[ui.sel] === c.move.flip ? c.step.turned : c.step.picked;
+    else text = c.step.text;
+    const n = Math.min(LP.lesson.STEPS.length, Math.ceil(g.turns / 2));
+    $('status').innerHTML = `<div class="coach"><span class="n">Step ${n} of ${LP.lesson.STEPS.length}</span><div class="prompt">${esc(text)}</div></div>`;
+  }
+  // Mark the card and the spot for this turn of the guided game.
+  function coachMark() {
+    const c = LP.lesson.current(G());
+    ui.hint = c && c.move ? { seq: G().seq, cardId: c.move.cardId, target: c.move.target, i: c.move.i } : null;
+  }
+
   function renderHand() {
     const g = G();
     const el = $('hand');
@@ -3370,12 +3536,15 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
     const turnable = myTurn && canTurn(c) && g.phase === 'play';
     const leak = myTurn && LP.leakAt(me.board) >= 0;
     const canWrench = myTurn && g.phase === 'play' && leak && me.wrenches > 0;
-    const discardLabel = g.phase === 'wrenchDiscard' ? 'Discard to finish' : 'Discard';
+    const discardLabel = g.phase === 'wrenchDiscard' && !lesson() ? 'Discard to finish' : 'Discard';
+    const coach = lesson() && myTurn ? LP.lesson.current(g) : null;
+    const markWrench = coach && coach.move && coach.move.type === 'wrench' && !ui.wrench ? 'hinted' : '';
+    const markDiscard = coach && !coach.move && c ? 'hinted' : '';
     const wrenchCount = me.kind === 'human' ? me.wrenches : g.players[ui.viewer].wrenches;
     $('actions').innerHTML =
       `<button type="button" class="btn" data-act="turn" ${turnable ? '' : 'disabled'} title="Turn card (R)">${ICON.turn}Turn</button>` +
-      `<button type="button" class="btn" data-act="discard" ${myTurn && c ? '' : 'disabled'} title="Discard (D)">${ICON.bin}${discardLabel}</button>` +
-      `<button type="button" class="btn ${ui.wrench ? 'on' : ''}" data-act="wrench" ${canWrench ? '' : 'disabled'} title="Wrench (W)">${ICON.wrench}Wrench ${wrenchCount}</button>` +
+      `<button type="button" class="btn ${markDiscard}" data-act="discard" ${myTurn && c ? '' : 'disabled'} title="Discard (D)">${ICON.bin}${discardLabel}</button>` +
+      `<button type="button" class="btn ${ui.wrench ? 'on' : ''} ${markWrench}" data-act="wrench" ${canWrench ? '' : 'disabled'} title="Wrench (W)">${ICON.wrench}Wrench ${wrenchCount}</button>` +
       (myTurn && !me.hand.length && g.phase === 'play'
         ? `<button type="button" class="btn primary" data-act="pass">Pass (no cards)</button>`
         : `<button type="button" class="btn" data-act="hint" ${myTurn ? '' : 'disabled'} title="Hint (H)">${ICON.bulb}Hint</button>`) +
@@ -3475,6 +3644,7 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
     return `<div class="sheet setup" role="dialog" aria-modal="true" aria-labelledby="setup-h">
       ${heroCards()}
       <h2 id="setup-h">Leaky <span>Pipes</span></h2>
+      ${!ui.learned && !canResume && !inGame ? `<div class="firsttime"><p><b>First time here?</b> Learn by playing a two-minute game. No rules to read.</p><button type="button" class="btn primary" data-act="lesson" data-focus>Show me how</button></div>` : ''}
       <p>Race to pipe water from your valve to your spout while everyone else springs leaks in your line. Classic Waterworks rules for 2 to 4 players.</p>
       ${canResume ? `<div class="row"><button type="button" class="btn primary" data-act="resume" data-focus>Resume saved game</button></div>` : ''}
       ${inGame ? `<div class="row"><button type="button" class="btn" data-act="close">Back to the current game</button></div>` : ''}
@@ -3482,12 +3652,12 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
       <h3>Players</h3>
       ${seats}
       <div class="row">${s.length < 4 ? '<button type="button" class="btn" data-act="add-seat">Add a player</button>' : ''}</div>
-      ${hasBot ? `<div class="levelrow"><span>Computer skill</span><span class="seg" role="group" aria-label="Computer skill">${lv('easy', 'Easy', 'Makes casual mistakes')}${lv('normal', 'Normal', 'Solid, a little unpredictable')}${lv('hard', 'Hard', 'Its best self-play-tuned play')}</span></div>` : ''}
+      ${hasBot ? `<div class="levelrow"><span>Computer skill</span><span class="seg" role="group" aria-label="Computer skill">${lv('easy', 'Easy', 'Plays loosely and rarely springs leaks. Good for new and younger players')}${lv('normal', 'Normal', 'Solid, a little unpredictable')}${lv('hard', 'Hard', 'Its best self-play-tuned play')}</span></div>` : ''}
       <div class="levelrow"><span>Table</span><span class="seg" role="group" aria-label="Table">
-        <button type="button" class="${ui.table === 'classic' ? 'on' : ''}" data-table="classic" title="Valve at the table's right edge, spout pours left">Classic</button>
         <button type="button" class="${ui.table === 'endless' ? 'on' : ''}" data-table="endless" title="No edges, valve in the middle">Endless</button>
+        <button type="button" class="${ui.table === 'classic' ? 'on' : ''}" data-table="classic" title="Valve at the table's right edge, spout pours left">Classic</button>
         <button type="button" class="${ui.table === 'shared' ? 'on' : ''}" data-table="shared" title="Everyone builds on one table">Shared</button></span></div>
-      <p class="muted">${TABLE_NOTES[ui.table] || TABLE_NOTES.classic}</p>
+      <p class="muted">${TABLE_NOTES[ui.table] || TABLE_NOTES.endless}</p>
       <div class="levelrow"><span>Deck</span><span class="seg" role="group" aria-label="Deck">
         <button type="button" class="${ui.deck === 'classic' ? 'on' : ''}" data-deck="classic" title="The card mix as in the box">Original</button>
         <button type="button" class="${ui.deck === 'tuned' ? 'on' : ''}" data-deck="tuned" title="Remixed with self-play for less waiting">Tuned</button></span></div>
@@ -3496,7 +3666,7 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
       ${hasHuman ? '' : '<p class="muted warn">Add at least one person.</p>'}
       <div class="row end">
         <button type="button" class="btn" data-act="rules">How to play</button>
-        <button type="button" class="btn ${canResume ? '' : 'primary'}" data-act="start" ${hasHuman ? '' : 'disabled'} ${canResume ? '' : 'data-focus'}>Start new game</button>
+        <button type="button" class="btn ${canResume || !ui.learned ? '' : 'primary'}" data-act="start" ${hasHuman ? '' : 'disabled'} ${canResume || !ui.learned ? '' : 'data-focus'}>Start new game</button>
       </div>
     </div>`;
   }
@@ -3536,7 +3706,21 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
     const who = room ? room.seats.slice(G().players.length).map((x) => esc(x.name)) : [];
     return who.length ? `<p>${who.join(' and ')} will play in the next game.</p>` : '';
   }
+
+  function lessonOverHTML() {
+    return `<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="over-h">
+      <h2 id="over-h">You <span>win!</span></h2>
+      <p>That’s the whole game: build your line, spring leaks, fix yours, and reach the spout first.</p>
+      <p>A real two-player game needs ${LP.REQUIRED[2]} pipes instead of ${LP.lesson.NEED}, and the cards are shuffled. If you get stuck, tap Hint.</p>
+      <div class="row end">
+        <button type="button" class="btn" data-act="setup">Set up a game</button>
+        <button type="button" class="btn primary" data-act="lesson-next" data-focus>Play Rusty on Easy</button>
+      </div>
+    </div>`;
+  }
+
   function overHTML() {
+    if (lesson()) return lessonOverHTML();
     const g = G();
     const w = g.winner;
     const solo = humans() === 1;
@@ -3571,7 +3755,7 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
       <div class="row">
         <button type="button" class="btn" data-act="rules">How to play</button>
         <button type="button" class="btn" data-act="log">Game log</button>
-        <button type="button" class="btn" data-act="setup">${ui.net ? 'Leave game' : 'New game'}</button>
+        <button type="button" class="btn" data-act="setup">${ui.net ? 'Leave game' : lesson() ? 'Skip the guided game' : 'New game'}</button>
         <button type="button" class="btn primary" data-act="close" data-focus>Back to the game</button>
       </div>
       <p class="muted">Shortcuts: 1–6 pick a card, R turns it, D discards, W wrench, H hint.</p>
@@ -3595,12 +3779,13 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
   function rulesHTML() {
     return `<div class="sheet rules" role="dialog" aria-modal="true" aria-labelledby="rules-h">
       <h2 id="rules-h">How to <span>play</span></h2>
+      ${ui.net || lesson() ? '' : `<div class="firsttime"><p>Rather learn by doing? It takes about two minutes.${live() && G().phase !== 'over' ? ' Your current game is saved.' : ''}</p><button type="button" class="btn" data-act="lesson">Play the guided game</button></div>`}
       <h3>Goal</h3>
       <p>Build a leak-free line from your valve to your spout with at least 12, 10 or 8 pipe cards (2, 3 or 4 players). Caps don't count.</p>
       <h3>Your turn</h3>
       <p>You draw a card automatically. Then do one thing: add a good pipe (copper or iron) to your pipeline, put a leaky pipe or leaky cap on an opponent, repair a leak, or discard. You end with five cards. The other pipelines are shown live beside or below yours; tap one to bring it up big.</p>
       <h3>Placing</h3>
-      <p>On the classic table the valve sits at the right edge and you build leftward. Cards stay upright; tap a selected card again (or Turn) to spin it 180°. Pipes must line up on every side, nothing may point off the table, and no card may completely block a pipeline. Loops are fine as long as the pipeline can keep going.</p>
+      <p>Your valve sits in the middle of an endless table, and you can build in any direction from it. Cards stay upright; tap a selected card again (or Turn) to spin it 180°. Pipes must line up on every side, and no card may completely block a pipeline. Loops are fine as long as the pipeline can keep going.</p>
       <h3>Leaks</h3>
       <p>A leaky card goes next to the last card of an opponent's pipeline (marked with a copper corner), or on top of it if that card is iron and exactly the same shape. Copper never leaks. One leak per pipeline at a time, and a repaired pipe can't leak again.</p>
       <h3>Repairs</h3>
@@ -3608,11 +3793,11 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
       <h3>T's and caps</h3>
       <p>A T splits the water. Before you can win, cap one end or loop it back into the line. Caps that don't touch a pipe are ignored; a leaky cap in use has to be repaired. You can't cap your last open end.</p>
       <h3>Winning</h3>
-      <p>When your line is long enough, leak-free, has no other open ends and its last pipe points left, the spout goes on automatically, pouring left and down. (On the endless table it can point left or right, as long as the spout points away from your valve.)</p>
+      <p>When your line is long enough, leak-free, has no other open ends and its last pipe points left or right, away from your valve, the spout goes on automatically. (On the classic table it has to point left.)</p>
       <h3>Playing well</h3>
-      <p>From thousands of self-play games: spring a leak whenever you can't build; fix leaks fast and spend your wrenches; treat T pieces as discards; keep cards that fit where your pipe is heading; and turn your pipe to point left before the end, budgeting a card or two for the turns. Stuck? Tap Hint to see what the Hard computer would do.</p>
-      <h3>Endless table</h3>
-      <p>An optional mode with no table edge. The valve sits in the middle, so you can build in any direction, and the spout can pour left or right as long as it points away from your valve (the rulebook's "away and down from your faucet").</p>
+      <p>From thousands of self-play games: spring a leak whenever you can't build; fix leaks fast and spend your wrenches; treat T pieces as discards; keep cards that fit where your pipe is heading; and turn your pipe to point away from your valve before the end, budgeting a card or two for the turns. Stuck? Tap Hint to see what the Hard computer would do.</p>
+      <h3>Classic table</h3>
+      <p>The table from the rulebook, as an option. It has edges: your valve sits at the right edge, you build leftward, nothing may point off the table, and the spout always pours left.</p>
       <h3>Shared table</h3>
       <p>Everyone builds on one table with no edges, with valves facing each other across the middle. You can't put a card on top of another pipeline, run an open pipe into it, or take the spot right in front of one of its open ends, and no card may leave another pipeline with no way to finish. Each pipeline's cards carry its player's color. The spout pours away from your valve. Tap a player to follow their part of the table, or Whole table to see everything.</p>
       <h3>Tuned deck</h3>
@@ -3624,16 +3809,21 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
   }
 
   // ---------------------------------------------------------------- game flow
-  function startGame(seats) {
-    ui.picking = null;
-    if (ui.net) netLeave(); // a local game replaces any online one
-    ui.gen++;
-    LP.fillColors(seats);
-    const players = seats.map((s, i) => ({ name: (s.name || '').trim() || (s.kind === 'bot' ? BOT_NAMES[i % 3] : 'Player ' + (i + 1)), kind: s.kind, color: s.color }));
-    ui.game = LP.newGame({ players, table: ui.table, deck: ui.deck });
+  // A half-played game to show behind the setup sheet.
+  function demoGame() {
+    try {
+      const demo = LP.newGame({ players: [{ name: 'Rusty', kind: 'bot' }, { name: 'Gasket', kind: 'bot' }], seed: 20261031 });
+      const bot = LP.bot.forLevel('normal');
+      for (let k = 0; k < 34 && demo.phase !== 'over'; k++) LP.applyMove(demo, demo.turn, bot.chooseMove(demo, demo.turn));
+      return demo;
+    } catch (e) {
+      return null;
+    }
+  }
+  // Everything on screen that belongs to one game, cleared for the next.
+  function clearTable() {
     ui.focus = null;
     ui.fitAll = false;
-    ui.game.level = ui.level;
     ui.demo = null;
     ui.sel = null;
     ui.flips = {};
@@ -3641,9 +3831,41 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
     ui.busy = false;
     ui.modal = null;
     ui.hint = null;
+    ui.botMark = null;
     ui.vb = null;
     ui.since = {};
     ui.shownAt = new Map();
+  }
+  // The guided first game. It never touches the saved game, so one in progress can be resumed.
+  function startLesson() {
+    ui.picking = null;
+    if (ui.net) return;
+    ui.gen++;
+    const g = LP.lesson.newGame();
+    const colors = LP.fillColors([{ color: ui.color }, {}]);
+    g.players.forEach((pl, i) => (pl.color = colors[i].color));
+    ui.game = g;
+    clearTable();
+    ui.viewer = 0;
+    ui.view = 0;
+    proceed(true);
+  }
+  function setLearned() {
+    if (ui.learned) return;
+    ui.learned = true;
+    savePrefs();
+  }
+
+  function startGame(seats) {
+    ui.picking = null;
+    if (ui.net) netLeave(); // a local game replaces any online one
+    setLearned();
+    ui.gen++;
+    LP.fillColors(seats);
+    const players = seats.map((s, i) => ({ name: (s.name || '').trim() || (s.kind === 'bot' ? BOT_NAMES[i % 3] : 'Player ' + (i + 1)), kind: s.kind, color: s.color }));
+    ui.game = LP.newGame({ players, table: ui.table, deck: ui.deck });
+    ui.game.level = ui.level;
+    clearTable();
     const firstHuman = players.findIndex((p) => p.kind === 'human');
     ui.viewer = firstHuman;
     ui.view = firstHuman;
@@ -3656,6 +3878,7 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
     if (!live()) return render();
     if (g.phase === 'over') {
       ui.busy = false;
+      if (lesson()) setLearned();
       ui.view = g.winner >= 0 ? g.winner : ui.view;
       const humanWon = g.winner >= 0 && g.players[g.winner].kind === 'human';
       // the water runs the winner's pipeline; the result sheet waits until it has poured
@@ -3689,10 +3912,11 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
       ui.wrench = false;
       render();
       const gen = ui.gen;
-      setTimeout(() => gen === ui.gen && botStep(), fresh ? 450 : BOT_DELAY);
+      setTimeout(() => gen === ui.gen && botStep(), fresh ? 450 : lesson() ? BOT_DELAY * 1.6 : BOT_DELAY);
       return;
     }
     ui.busy = false;
+    if (lesson()) coachMark();
     if (humans() > 1 && ui.viewer !== g.turn) {
       ui.modal = { type: 'pass' };
       return render();
@@ -3718,6 +3942,7 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
     if (!g || g.phase === 'over') return proceed();
     const p = g.turn;
     const level = g.level || 'normal';
+    if (lesson()) return botPlay(g, p, LP.lesson.botMove(g));
     if (level !== 'hard') return botPlay(g, p, botFor(level).chooseMove(g, p));
     // Hard thinks in the background. By the time it answers, the game may have moved on
     // (new game, menu opened, undo): then the answer is dropped.
@@ -3739,7 +3964,7 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
         ui.flash = target;
         sfx.leak();
         if (target === ui.viewer) {
-          toast(g.log[g.log.length - 1].text);
+          if (!lesson()) toast(g.log[g.log.length - 1].text); // the guided game says it in its own words
           ui.view = target;
         }
       } else if (m.type === 'wrench' || m.type === 'cover') sfx.repair();
@@ -3749,7 +3974,7 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
     if (g.phase === 'wrenchDiscard') {
       render();
       const gen = ui.gen;
-      setTimeout(() => gen === ui.gen && botStep(), 450);
+      setTimeout(() => gen === ui.gen && botStep(), lesson() ? 1100 : 450);
       return;
     }
     proceed();
@@ -3769,6 +3994,7 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
       ui.busy = true; // until the server answers
       return render();
     }
+    if (lesson() && !LP.lesson.allows(g, m)) return offScript();
     const r = LP.applyMove(g, p, m);
     if (!r.ok) {
       sfx.nope();
@@ -3793,6 +4019,19 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
     save();
     if (g.phase === 'wrenchDiscard') return render();
     proceed();
+  }
+
+  // The guided game has one thing to do each turn. Anything else gets a nudge back to it.
+  function offScript() {
+    const c = LP.lesson.current(G());
+    sfx.nope();
+    toast(!c || !c.move ? 'Pick a card and tap Discard.' : c.move.type === 'wrench' ? 'Use your wrench on this one.' : 'Try the glowing card first.');
+  }
+  // May this card be picked up? In the guided game, only the one for this turn.
+  function mayPick(id) {
+    if (!lesson()) return true;
+    const c = LP.lesson.current(G());
+    return !!c && (!c.move || c.move.cardId === id);
   }
 
   function tryCell(i) {
@@ -3867,6 +4106,7 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
   function selectCard(id) {
     const g = G();
     if (!isHumanTurn()) return;
+    if (!mayPick(id)) return offScript();
     ui.wrench = false;
     if (ui.sel === id) {
       const c = findCard(id);
@@ -3888,6 +4128,10 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
   function showHint() {
     const g = G();
     if (!isHumanTurn()) return;
+    if (lesson()) {
+      const c = LP.lesson.current(g);
+      return hintShow(g, c.move || { type: 'discard', cardId: g.players[0].hand[0].id });
+    }
     // online, other hands are hidden from this page, so the hint uses the bot that only needs mine
     if (ui.net) return hintShow(g, (ui.hintBot || (ui.hintBot = LP.bot.makeBot())).chooseMove(g, g.turn));
     if (ui.hinting === g.seq) return; // already working on it
@@ -3941,7 +4185,7 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
   document.addEventListener('pointerdown', (ev) => {
     if (ui.drag) cancelDrag();
     const card = ev.target.closest && ev.target.closest('.hcard');
-    if (!card || card.disabled || !isHumanTurn()) return;
+    if (!card || card.disabled || !isHumanTurn() || !mayPick(card.dataset.card)) return;
     ui.drag = { id: card.dataset.card, x: ev.clientX, y: ev.clientY, active: false, pid: ev.pointerId, btn: card };
   });
   document.addEventListener('pointermove', (ev) => {
@@ -4066,6 +4310,7 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
     if (t.dataset.table) {
       readSeatNames();
       ui.table = t.dataset.table;
+      ui.tableSet = true;
       savePrefs();
       netOpts({ table: ui.table });
       return renderOverlay();
@@ -4140,6 +4385,7 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
         ui.reactOpen = !ui.reactOpen;
         return renderActions();
       case 'wrench':
+        if (lesson() && !LP.lesson.allows(g, { type: 'wrench', i: LP.leakAt(g.players[g.turn].board) })) return offScript();
         ui.wrench = !ui.wrench;
         ui.sel = null;
         if (ui.wrench) ui.view = g.turn;
@@ -4158,6 +4404,13 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
         ui.seats.push({ name: BOT_NAMES[(n - 1) % 3], kind: 'bot' });
         return renderOverlay();
       }
+      case 'lesson':
+        return startLesson();
+      case 'lesson-next':
+        ui.level = 'easy';
+        savePrefs();
+        ui.seats = [{ name: 'You', kind: 'human', color: ui.color }, { name: 'Rusty', kind: 'bot' }];
+        return startGame(ui.seats);
       case 'start':
         readSeatNames();
         return startGame(ui.seats);
@@ -4231,6 +4484,14 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
         if (ui.net) netLeave();
         ui.gen++;
         ui.busy = false;
+        if (lesson()) {
+          // done with it or skipped: nothing to go back to
+          setLearned();
+          clearTable();
+          ui.game = null;
+          ui.demo = demoGame();
+          ui.view = 0;
+        }
         ui.modal = { type: 'setup' };
         return render();
       case 'close':
@@ -4276,7 +4537,7 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
     renderMeta();
   });
   $('status').addEventListener('click', (ev) => {
-    if (!live() || ui.modal || ev.target.closest('button')) return;
+    if (!live() || ui.modal || lesson() || ev.target.closest('button')) return;
     ui.gen++;
     ui.busy = false;
     ui.modal = { type: 'log' };
@@ -4300,6 +4561,7 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
     }
     if (k === 'd' && ui.sel) return play({ type: 'discard', cardId: ui.sel });
     if (k === 'h') return showHint();
+    if (k === 'w' && lesson() && !LP.lesson.allows(g, { type: 'wrench', i: LP.leakAt(g.players[g.turn].board) })) return offScript();
     if (k === 'w' && LP.leakAt(g.players[g.turn].board) >= 0 && g.players[g.turn].wrenches > 0) {
       ui.wrench = !ui.wrench;
       ui.view = g.turn;
@@ -4840,15 +5102,8 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
   if (saved && saved.seats) ui.seats = saved.seats;
   if (saved && saved.level) ui.level = saved.level;
   // A table mid-game behind the setup sheet, so the first screen isn't empty.
-  try {
-    const demo = LP.newGame({ players: [{ name: 'Rusty', kind: 'bot' }, { name: 'Gasket', kind: 'bot' }], seed: 20261031 });
-    const bot = LP.bot.forLevel('normal');
-    for (let k = 0; k < 34 && demo.phase !== 'over'; k++) LP.applyMove(demo, demo.turn, bot.chooseMove(demo, demo.turn));
-    ui.demo = demo;
-    ui.view = 0;
-  } catch (e) {
-    ui.demo = null;
-  }
+  ui.demo = demoGame();
+  ui.view = 0;
   ui.modal = { type: 'setup' };
   try {
     ui.netName = localStorage.getItem('leaky-pipes-name') || '';

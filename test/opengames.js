@@ -55,7 +55,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     check(await A.$eval('[data-act="net-open"]', (x) => x.checked), 'switch on after the server agrees');
     const text = await B.textContent('#opengames');
     check(!/Ann/.test(text), 'no names in the list: ' + text);
-    check(/1 of 4/.test(text) && /Classic table/.test(text), 'row details: ' + text);
+    check(/1 of 4/.test(text) && /Endless table/.test(text), 'row details: ' + text);
     await B.screenshot({ path: path.join(SHOTS, 'opengames-phone.png') });
     await A.screenshot({ path: path.join(SHOTS, 'opengames-host.png') });
     // a third visitor sees it too; Bo joins from the list

@@ -11,6 +11,8 @@ online play, house rules and experiment tools in more detail.
   `module.exports`).
 - `src/bot.js`: the computer players (Easy/Normal heuristic, Hard lookahead). `bots/v1.js` is the
   old baseline.
+- `src/lesson.js`: the guided first game. A fixed game on the real engine: the stacked deck, Rusty's
+  moves and the words for each step. A rules change can break its script; `test/lesson.test.js` checks it.
 - `src/ui.js`, `src/style.css`, `src/page.html`, `src/sw.js`: the single-page game and its service
   worker.
 - `server/room.js`: the online room (seats, hidden hands, computer seats, reconnects, colors). Two
@@ -50,7 +52,7 @@ for a while. So:
 
 ## Tests
 
-- `npm test`: engine, room and lobby tests. Fast; run it after every change.
+- `npm test`: engine, guided game, room and lobby tests. Fast; run it after every change.
 - Browser tests use Playwright with Chromium (`require('playwright')`). Claude's cloud environment
   has it preinstalled. Elsewhere, run `npm i -D playwright && npx playwright install chromium`.
   Each test is run with `node test/<name>.js`; most open `docs/index.html`, so build first.
@@ -64,6 +66,7 @@ for a while. So:
   - `drag.js`, `drag2.js`, `wrenchcard.js`: drag-and-drop on mouse and touch.
   - `offline.js`: the game opens and plays with no connection after one visit.
   - `hard-thread.js`: the Hard computer thinking without freezing the page.
+  - `lesson.js`: the guided first game, who is offered it, and the default table.
   - `valve.js`: turning the water off and on with the winner's valve handle.
 - `cf-*.js` run against `wrangler dev` (they start it themselves): restarts, abuse limits, idle
   clean-up, Hard on the Worker, the Open games lobby (`cf-lobby.js`),

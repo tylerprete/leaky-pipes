@@ -54,6 +54,7 @@
     west: 0, // pull toward a left-heading line near the finish (set per table below)
     westWithin: 4,
     noise: 0,
+    mercy: 0, // chance each turn of not even looking at leaks to spring (Easy)
   };
 
   const CAP = 30; // stand-in for "can't finish"
@@ -311,7 +312,8 @@
       const me = game.players[p];
       if (game.phase === 'wrenchDiscard') return { type: 'discard', cardId: worstCard(game, p, me.hand, me.board, me.wrenches) };
       if (!me.hand.length) return LP.legalMoves(game, p).find((m) => m.type === 'wrench') || { type: 'pass' };
-      const scored = scoreMoves(game, p);
+      let scored = scoreMoves(game, p);
+      if (P.mercy && LP.nextRand(game) < P.mercy) scored = scored.filter((x) => x.m.target == null || x.m.target === p);
       let best = null;
       for (const x of scored) if (!best || x.score > best.score) best = x;
       return best ? best.m : { type: 'discard', cardId: me.hand[0].id };
@@ -628,7 +630,8 @@
   }
 
   const LEVELS = {
-    easy: { noise: 1.6, fit: 0.2, atk: 0.5, exposed: 0, race: 0 },
+    // Gentle on purpose: it plays loosely and mostly leaves other pipelines alone (tools/levels.js)
+    easy: { noise: 3.2, fit: 0.2, atk: 0.5, exposed: 0, race: 0, ammo: 0, mercy: 0.8 },
     normal: { noise: 0.5 },
     hard: { search: true },
   };

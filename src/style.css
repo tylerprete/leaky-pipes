@@ -502,6 +502,16 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
 .waitrow .btn { min-height: 44px; }
 #overlay.still .sheet { animation: none; }
 
+/* ---------- the guided first game ---------- */
+.firsttime { display: flex; align-items: center; gap: 12px; margin: 10px 0 14px; padding: 12px; border: 1px solid var(--water); border-radius: 12px; background: #1d2f3d; }
+.firsttime p { margin: 0; flex: 1; }
+.firsttime .btn { flex: none; }
+.coach { min-height: 88px; padding: 8px 12px; border-left: 4px solid #f4c95d; border-radius: 10px; background: #26343f; cursor: default; }
+.coach .n { font-size: 12px; font-weight: 600; color: #f4c95d; }
+.coach .prompt { font-weight: 500; font-size: 16px; line-height: 1.35; }
+@media (max-width: 560px) { .coach { min-height: 104px; } } /* room for three lines, so the table keeps its size */
+.btn.hinted { box-shadow: 0 0 0 3px #f4c95d; }
+
 /* ---------- a phone held sideways ----------
    Too short to stack everything: the table takes the full height on the left, and the players,
    messages, hand and buttons share a column on the right. Row heights stay fixed as messages come
@@ -545,6 +555,15 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
   .status { display: block; height: 68px; min-height: 0; overflow: hidden; font-size: 13px; line-height: 16px; }
   .status .prompt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
   .status .log { font-size: 12px; }
+  /* waiting for a quiet player: one line and the buttons */
+  .status:has(.waitrow) .prompt { -webkit-line-clamp: 1; }
+  .status:has(.waitrow) .log { display: none; }
+  .waitrow { flex-wrap: nowrap; margin: 3px 0 0; }
+  .waitrow .btn { flex: 0 1 auto; min-width: 0; padding: 2px 10px; font-size: 13px; line-height: 1.15; overflow: hidden; }
+  /* the guided game: the whole instruction has to fit */
+  .status:has(.coach) { height: 104px; }
+  .coach { height: 100%; min-height: 0; padding: 4px 10px; }
+  .coach .prompt { display: block; font-size: 14px; line-height: 17px; }
 
   .hand { --card: min(66px, 16vh, calc((46vw - 30px) / 6)); gap: 4px; min-height: calc(var(--card) * 1.4 + 10px); }
   /* sized for six cards, so drawing one doesn't resize the rest */
