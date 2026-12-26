@@ -10,7 +10,8 @@ The online game server as one Worker and one Durable Object class. Nothing to ke
 | `GameRoom` Durable Object | One per game, named by the 4-letter code. Holds the seats and the game, checks moves, plays computer seats. |
 | WebSocket Hibernation | Sockets are owned by the platform, so an idle room can leave memory without dropping players. Each socket is tagged with a connection id. |
 | Storage | The room is saved (one write) after every message that changes it, and reloaded when the object wakes. Deploys and evictions don't end games. |
-| Alarm | One per room: the next computer move (or covering for an absent player), otherwise a clean-up two hours after the last activity. |
+| Heartbeat | The page pings every 20 seconds and the platform answers without waking the room. A player on turn who has been silent for 2.5 minutes counts as away. |
+| Alarm | One per room: the next computer move (or covering for an absent player, checking on a silent one, letting go of a held seat), otherwise a clean-up two hours after the last activity. |
 
 The room rules themselves are in `server/room.js`, shared with the Node server.
 
@@ -33,6 +34,8 @@ Cloudflare builds and deploys on every push to `main`.
 3. Keep the project name `leaky-pipes` (it must match `name` in `wrangler.jsonc`), the root directory empty, and the deploy command `npx wrangler deploy`.
 4. Set the build command to `npm test && npm run build`. If a test fails, the build stops there and the version that is already live stays live.
 5. If asked, pick your `workers.dev` subdomain. It becomes part of the public address.
+
+Other branches get a preview: the build runs `npx wrangler preview`, which uses the `previews` block in `wrangler.jsonc`. Each preview has its own rooms and Open games list, separate from the live site. It has no web address while `preview_urls` is `false`, so for now it only shows that the branch builds and deploys. A new binding or var has to go in both places.
 
 ## Deploy from your machine
 

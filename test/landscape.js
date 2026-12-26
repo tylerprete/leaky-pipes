@@ -139,6 +139,23 @@ const PARTS = ['.top', '#chips', '#boardwrap', '#others', '#status', '#hand', '#
       await shot(P, 'sheet-' + type);
     }
 
+    // ---- the guided first game: every instruction fits
+    for (const [w, h] of [[568, 320], [667, 375], [844, 390]]) {
+      const L = await mk(w, h);
+      await L.tap('[data-act="lesson"]');
+      await L.waitForSelector('.coach');
+      await L.waitForTimeout(450);
+      await fits(L, `${w}x${h} guided game`);
+      await shot(L, `${w}-lesson`);
+      const cut = await L.evaluate(() => {
+        const st = document.querySelector('#status'), el = st.querySelector('.prompt');
+        const texts = window.LP.lesson.STEPS.flatMap((x) => [x.text, x.picked, x.turned, x.discard]).filter(Boolean);
+        return texts.filter((t) => { el.textContent = t; return el.getBoundingClientRect().bottom > st.getBoundingClientRect().bottom + 0.5; });
+      });
+      check(!cut.length, `${w}x${h}: guided game text cut off: ${cut.join(' | ')}`);
+      await L.context().close();
+    }
+
     // ---- online: five buttons, and the reactions open above them
     const A = await mk(568, 320, `http://localhost:${PORT}/`);
     await A.tap('[data-act="online"]');
@@ -161,6 +178,30 @@ const PARTS = ['.top', '#chips', '#boardwrap', '#others', '#status', '#hand', '#
     await A.waitForTimeout(400);
     check(await A.$eval('.react', (el) => el.getBoundingClientRect().left >= 0), 'the reaction shows on the screen');
     await shot(A, 'reacted');
+
+    // ---- online: waiting for a quiet player, the nudge buttons can be reached
+    const host = await mk(568, 320, `http://localhost:${PORT}/`);
+    await host.tap('[data-act="online"]');
+    await host.fill('#net-name', 'Bartholomew');
+    await host.tap('[data-act="net-create"]');
+    await host.waitForFunction(() => window.__leaky.net && window.__leaky.net.room && window.__leaky.net.code);
+    const guest = await mk(568, 320, `http://localhost:${PORT}/?room=` + (await host.evaluate(() => window.__leaky.net.code)));
+    await guest.fill('#net-name', 'Bartholomeus');
+    await guest.tap('[data-act="net-join"]');
+    await host.waitForFunction(() => window.__leaky.net.room.seats.length === 2);
+    await host.tap('[data-act="net-start"]');
+    await Promise.all([host, guest].map((p) => p.waitForFunction(() => window.__leaky.game && window.__leaky.net.turnAt)));
+    const idler = await host.evaluate(() => window.__leaky.game.turn !== window.__leaky.viewer) ? host : guest;
+    await idler.waitForTimeout(450);
+    const still = JSON.stringify(await rects(idler));
+    await idler.evaluate(() => { window.__leaky.net.turnAt = Date.now() - 70000; window.__leakyRender(); });
+    await shot(idler, 'waiting');
+    const btns = await idler.evaluate(() => {
+      const st = document.querySelector('#status').getBoundingClientRect();
+      return [...document.querySelectorAll('.waitrow .btn')].map((b) => { const r = b.getBoundingClientRect(); return r.height >= 40 && r.top >= st.top && r.bottom <= st.bottom + 0.5 && r.right <= innerWidth && b.scrollWidth <= b.clientWidth + 1 && b.scrollHeight <= b.clientHeight + 1; });
+    });
+    check(btns.length === 2 && btns.every(Boolean), 'the nudge and cover buttons fit: ' + btns);
+    check(JSON.stringify(await rects(idler)) === still, 'the layout moved when the nudge buttons appeared');
   } catch (e) {
     errs.push(e.stack);
   } finally {

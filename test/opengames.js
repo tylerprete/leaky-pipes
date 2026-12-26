@@ -55,7 +55,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     check(await A.$eval('[data-act="net-open"]', (x) => x.checked), 'switch on after the server agrees');
     const text = await B.textContent('#opengames');
     check(!/Ann/.test(text), 'no names in the list: ' + text);
-    check(/1 of 4/.test(text) && /Classic table/.test(text), 'row details: ' + text);
+    check(/1 of 4/.test(text) && /Endless table/.test(text), 'row details: ' + text);
     await B.screenshot({ path: path.join(SHOTS, 'opengames-phone.png') });
     await A.screenshot({ path: path.join(SHOTS, 'opengames-host.png') });
     // a third visitor sees it too; Bo joins from the list
@@ -82,8 +82,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await D.waitForFunction(() => /doesn.t exist/.test(document.querySelector('#peekline').textContent), null, { timeout: 4000 }).catch(() => fail('invite link to a missing game did not say so'));
 
     // ---- the host's choice is remembered: Ann's next game is listed straight away
-    await A.goto(URL);
+    // (forget the last one before loading: once loaded, the page rejoins it and saves it again)
     await A.evaluate(() => localStorage.removeItem('leaky-pipes-online-v1'));
+    await A.goto(URL);
     const code2 = await create(A, URL, 'Ann');
     await C.waitForSelector(`[data-netjoin="${code2}"]`, { timeout: 4000 }).catch(() => fail('remembered choice: next game not listed'));
     // an invite link to a waiting game says what it opens, joins, and drops ?room= from the address

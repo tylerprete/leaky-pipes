@@ -1,0 +1,45 @@
+# Every test, browser ones included, on each pull request and push to main.
+# (Cloudflare runs only the quick rules and room tests before it deploys.)
+name: Tests
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm test
+      - name: The built page is up to date
+        run: npm run build && git diff --exit-code docs
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        tests:
+          - smoke pnp events valve landscape lesson
+          - drag drag2 wrenchcard offline colors
+          - online opengames waiting
+          - hard-thread
+          - cf-restart cf-lobby cf-idle cf-heartbeat
+          - cf-abuse cf-hard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm i --no-save playwright && npx playwright install --with-deps chromium
+      - run: npm run build && mkdir -p shots
+      - run: |
+          for t in ${{ matrix.tests }}; do
+            echo "== $t"
+            node "test/$t.js" || exit 1
+          done

@@ -23,6 +23,7 @@ const PORT = +process.env.PORT || 8787;
 const MAX_ROOMS = +process.env.MAX_ROOMS || 500;
 const IDLE_MS = 2 * 60 * 60 * 1000; // rooms are dropped after two quiet hours
 const CFG = { awayMs: +process.env.AWAY_MS || 30000, botMs: +process.env.BOT_MS || 900, maxLevel: process.env.MAX_LEVEL || 'hard' };
+for (const [k, v] of Object.entries({ holdMs: 'HOLD_MS', aloneMs: 'ALONE_MS', nudgeMs: 'NUDGE_MS', coverMs: 'COVER_MS' })) if (process.env[v]) CFG[k] = +process.env[v];
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ';
 // NO_LOBBY=1 runs the server as it was before the Open games list (for compatibility tests)
 const lobby = process.env.NO_LOBBY ? null : new Lobby(() => Date.now(), { ttlMs: +process.env.LOBBY_TTL_MS || undefined });
@@ -58,7 +59,7 @@ function makeRoom(code) {
       },
       timer: (ms) => {
         clearTimeout(entry.timer);
-        if (ms != null) entry.timer = setTimeout(() => guard(() => entry.room.onTimer()), ms);
+        if (ms != null) entry.timer = setTimeout(() => guard(() => ring(entry)), ms);
       },
       now: () => Date.now(),
       token: () => crypto.randomBytes(16).toString('hex'),
@@ -69,6 +70,12 @@ function makeRoom(code) {
   );
   rooms.set(code, entry);
   return entry;
+}
+// A room's timer went off: it may have moved, or let go of a seat it was holding.
+function ring(entry) {
+  entry.room.onTimer();
+  if (entry.room.empty) drop(entry.room.s.code);
+  else relist(entry);
 }
 function guard(fn) {
   try {
@@ -146,7 +153,7 @@ const server = http.createServer((req, res) => {
     }
   }
   // the page's icon files
-  const STATIC = { '/icon.svg': 'image/svg+xml', '/apple-touch-icon.png': 'image/png', '/icon-192.png': 'image/png', '/icon-512.png': 'image/png', '/manifest.webmanifest': 'application/manifest+json', '/sw.js': 'text/javascript' };
+  const STATIC = { '/icon.svg': 'image/svg+xml', '/apple-touch-icon.png': 'image/png', '/icon-192.png': 'image/png', '/icon-512.png': 'image/png', '/preview.png': 'image/png', '/manifest.webmanifest': 'application/manifest+json', '/sw.js': 'text/javascript' };
   if (STATIC[url]) {
     try {
       const body = fs.readFileSync(path.join(__dirname, '..', 'docs', url.slice(1)));
@@ -172,6 +179,8 @@ wss.on('connection', (ws, req) => {
   conns.set(ws.id, ws);
   ws.on('pong', () => (ws.alive = true));
   ws.on('message', (data) => {
+    // the page checking that its connection is alive (Cloudflare answers these by itself)
+    if (data.length < 20 && String(data) === '{"t":"ping"}') return ws.send('{"t":"pong"}');
     // simple flood guard: 40 messages per 10 seconds
     if (Date.now() - ws.t0 > 10000) {
       ws.t0 = Date.now();

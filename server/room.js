@@ -10,6 +10,8 @@
  *   io.token()           a fresh secret for a seat
  *   io.addr(conn)        optional: the connection's network address (to keep a removed player
  *                        out of an open room for a while); hosts without it skip that check
+ *   io.seen(conn)        optional: when the connection last showed a sign of life (ms), or null if
+ *                        that isn't known. Only for hosts that can't tell when a phone goes silent
  *
  * `conn` is any string id the host uses for a connection. Everything in room.s is plain data,
  * so the host can save it with room.save() and bring it back with Room.load().
@@ -22,6 +24,11 @@ const BOT_NAMES = ['Rusty', 'Faucet', 'Gasket'];
 const LEVELS = ['easy', 'normal', 'hard'];
 const REACTIONS = 8; // how many reactions the page offers (src/ui.js)
 const pick = (v, list, d) => (list.includes(v) ? v : d);
+// What this server can do that older ones couldn't. The page shows a feature only if it's listed.
+//   ping   answers {t:'ping'}, so a page can tell a dead connection from a quiet one
+//   lobby  the host can take the table back to the waiting room after a game
+//   nudge  waiting players can nudge whoever's turn it is, then have a computer play that turn
+const CAN = ['ping', 'lobby', 'nudge'];
 const BAN_MS = 10 * 60 * 1000; // a player removed from an open game can't rejoin it for this long
 
 // The name an open game goes by in the public list: made from its code, so no typed text is shown
@@ -40,8 +47,13 @@ class Room {
     // slice: 0 lets a Hard computer think in one go. A host with a tight time limit per event
     // sets it to how many units of the search to run per "tick" message (see think() below);
     // thinkMs is how much longer than botMs such a search may take before the computer moves anyway.
-    this.cfg = Object.assign({ botMs: 900, awayMs: 30000, maxLevel: 'hard', slice: 0, thinkMs: 2600 }, cfg || {});
+    this.cfg = Object.assign({ botMs: 900, awayMs: 30000, maxLevel: 'hard', slice: 0, thinkMs: 2600, holdMs: 2 * 60 * 1000, aloneMs: 15 * 60 * 1000, nudgeMs: 20000, coverMs: 60000, deadMs: 150000 }, cfg || {});
+    // holdMs: how long a seat in the waiting room is kept for someone whose connection dropped;
+    // aloneMs: the same when nobody else is there (the host is off sending the invite link).
+    // nudgeMs, coverMs: how long a turn must have lasted before others can nudge, or have it played.
+    // deadMs: a player on turn whose connection has been silent this long counts as away.
     this.bots = {};
+    this.nudged = {}; // connection -> when it last nudged someone
     this.reacted = {}; // connection -> when it last sent a reaction
     this.job = null; // a Hard search in progress (kept in memory only; losing it costs one weaker move)
     this.game = null; // live engine game (unpacked)
@@ -78,6 +90,12 @@ class Room {
   colorFor(want, except) {
     return LP.pickColor(want, this.s.seats.filter((x) => x !== except).map((x) => x.color));
   }
+  get over() {
+    return !!this.game && this.game.phase === 'over';
+  }
+  get playing() {
+    return !!this.game && !this.over;
+  }
   get empty() {
     return !this.s.created || !this.s.seats.some((x) => x.kind !== 'bot');
   }
@@ -105,7 +123,7 @@ class Room {
   }
   info(seat) {
     const s = this.s;
-    return { t: 'room', code: s.code, seat, host: s.host, started: !!this.game, open: !!s.open, opts: s.opts, seats: s.seats.map((x) => ({ name: x.name, kind: x.kind, color: x.color, online: x.kind === 'bot' || !!x.conn })) };
+    return { t: 'room', code: s.code, seat, host: s.host, started: !!this.game, over: this.over, idle: this.playing ? this.io.now() - s.turnAt : 0, can: CAN, open: !!s.open, opts: s.opts, seats: s.seats.map((x) => ({ name: x.name, kind: x.kind, color: x.color, online: x.kind === 'bot' || !!x.conn })) };
   }
   // ---- the public Open games list ----
   // This room's entry in the list, or null if it doesn't belong there: only an open game that is
@@ -153,20 +171,61 @@ class Room {
     return p;
   }
   broadcast(ev) {
-    this.s.touched = this.io.now();
+    const now = (this.s.touched = this.io.now());
+    if (this.playing && this.s.turnNo !== this.game.turns) {
+      this.s.turnNo = this.game.turns;
+      this.s.turnAt = now; // when this turn began
+    }
     this.s.seats.forEach((x, i) => {
       if (!x.conn) return;
       this.io.send(x.conn, this.info(i));
-      if (this.game) this.io.send(x.conn, { t: 'state', game: this.view(i), ev: ev || null });
+      // someone who joined after the game ended isn't in it: they wait for the next one
+      if (this.game && i < this.game.players.length) this.io.send(x.conn, { t: 'state', game: this.view(i), ev: ev || null });
     });
+    if (!this.game) this.schedule(); // seats being held in the waiting room
   }
   fixHost() {
     const s = this.s;
-    const ok = s.seats[s.host] && s.seats[s.host].kind !== 'bot' && s.seats[s.host].conn;
+    const ok = s.seats[s.host] && s.seats[s.host].kind !== 'bot' && (s.seats[s.host].conn || !this.game); // in the waiting room a dropped host keeps the role while their seat is held
     if (ok) return;
     let h = s.seats.findIndex((x) => x.kind !== 'bot' && x.conn);
     if (h < 0) h = s.seats.findIndex((x) => x.kind !== 'bot');
     s.host = Math.max(0, h);
+  }
+
+  // ---- the waiting room: a dropped player's seat is held for a while ----
+  holdUntil(x) {
+    return (x.leftAt || 0) + (this.s.seats.some((y) => y.conn) ? this.cfg.holdMs : this.cfg.aloneMs);
+  }
+  // Someone is about to arrive. If nobody was here, the seats being held get their time afresh, so
+  // the first friend to open the link doesn't cost the host (still in their messages app) the seat.
+  arriving() {
+    if (this.game || this.s.seats.some((x) => x.conn)) return;
+    for (const x of this.s.seats) if (x.kind !== 'bot') x.leftAt = this.io.now();
+  }
+  expireSeats() {
+    const s = this.s;
+    const now = this.io.now();
+    const keep = s.seats.filter((x) => x.kind === 'bot' || x.conn || this.holdUntil(x) > now);
+    if (keep.length === s.seats.length) return false;
+    const host = s.seats[s.host];
+    s.seats = keep;
+    s.host = keep.indexOf(host);
+    if (!this.empty) this.fixHost();
+    return true;
+  }
+  // After a game: back to the waiting room with everyone still seated, so friends can join and the
+  // host can change the table. Seats a computer took over from someone who left are freed.
+  toLobby() {
+    const s = this.s;
+    const host = s.seats[s.host];
+    this.game = null;
+    this.job = null;
+    s.seats = s.seats.filter((x) => !x.left);
+    for (const x of s.seats) if (x.kind !== 'bot' && !x.conn) x.leftAt = this.io.now();
+    s.host = Math.max(0, s.seats.indexOf(host));
+    this.fixHost();
+    this.broadcast(null);
   }
 
   // ---- game flow ----
@@ -175,6 +234,7 @@ class Room {
     const n = s.seats.length;
     this.game = LP.newGame({ players: s.seats.map((x) => ({ name: x.name, color: x.color, kind: x.kind === 'bot' ? 'bot' : 'human' })), table: s.opts.table, deck: s.opts.deck, first: s.played % n });
     this.game.level = s.opts.level;
+    s.turnNo = null;
     s.played++;
     this.broadcast(null);
     this.schedule();
@@ -182,21 +242,46 @@ class Room {
   // Whose move is it, and does the server need to make it?
   schedule() {
     const g = this.game;
-    if (!g || g.phase === 'over' || !this.s.seats.some((x) => x.conn)) return this.io.timer(null); // nobody here: the game waits
+    if (!g) {
+      const due = this.s.seats.filter((x) => x.kind !== 'bot' && !x.conn).map((x) => this.holdUntil(x));
+      return this.io.timer(due.length ? Math.max(0, Math.min(...due) - this.io.now()) : null);
+    }
+    if (g.phase === 'over' || !this.s.seats.some((x) => x.conn)) return this.io.timer(null); // nobody here: the game waits
     const x = this.s.seats[g.turn];
     if (x.kind === 'bot') {
       if (this.sliced()) this.think();
       return this.io.timer(g.phase === 'wrenchDiscard' ? Math.min(450, this.cfg.botMs) : this.cfg.botMs);
     }
     if (!x.conn) return this.io.timer(Math.max(this.cfg.botMs, this.cfg.awayMs - (this.io.now() - (x.leftAt || 0))));
-    this.io.timer(null);
+    // a player who is here: nothing to do, except look in on a connection that may have died silently
+    const seen = this.seen(x.conn);
+    this.io.timer(seen == null ? null : Math.max(1000, seen + this.cfg.deadMs - this.io.now()));
   }
+  seen(conn) {
+    return this.io.seen ? this.io.seen(conn) : null;
+  }
+  // Returns 'quiet' when nothing in the room changed.
   onTimer() {
     const g = this.game;
-    if (!g || g.phase === 'over') return;
+    if (!g) {
+      if (this.expireSeats()) return this.broadcast(null);
+      this.schedule();
+      return 'quiet';
+    }
+    if (g.phase === 'over') return 'quiet';
     const p = g.turn;
     const x = this.s.seats[p];
-    if (x.kind !== 'bot' && x.conn) return; // they came back
+    if (x.kind !== 'bot' && x.conn) {
+      const seen = this.seen(x.conn);
+      if (seen != null && this.io.now() - seen >= this.cfg.deadMs) {
+        // silent for too long: the connection is dead. They have been away since then.
+        const conn = x.conn;
+        this.onClose(conn, false, seen);
+        return this.io.close(conn);
+      }
+      this.schedule(); // they came back, or are taking their time
+      return 'quiet';
+    }
     const level = x.kind === 'bot' ? this.s.opts.level : 'normal';
     if (x.kind === 'bot' && this.sliced()) {
       const j = this.job && this.job.seq === g.seq && this.job.p === p ? this.job : null;
@@ -213,7 +298,7 @@ class Room {
   bot(level) {
     return this.bots[level] || (this.bots[level] = B.forLevel(level));
   }
-  botMove(p, m) {
+  botMove(p, m, cover) {
     const g = this.game;
     let r = LP.applyMove(g, p, m);
     if (!r.ok) {
@@ -221,7 +306,7 @@ class Room {
       r = LP.applyMove(g, p, m);
     }
     this.job = null;
-    this.broadcast({ p, move: m });
+    this.broadcast(cover ? { p, move: m, cover: true } : { p, move: m });
     this.schedule();
   }
 
@@ -278,7 +363,7 @@ class Room {
     if (msg.t === 'create') {
       if (s.created) return fail('That game already exists.');
       s.created = true;
-      s.opts = this.opts(msg.opts, { table: 'classic', deck: 'tuned', level: 'normal' });
+      s.opts = this.opts(msg.opts, { table: 'endless', deck: 'tuned', level: 'normal' });
       const token = io.token();
       s.seats.push({ name: this.cleanName(msg.name, 'Player 1'), kind: 'human', color: this.colorFor(msg.color), conn, token });
       io.send(conn, { t: 'joined', code: s.code, token });
@@ -287,7 +372,7 @@ class Room {
     if (msg.t === 'peek') {
       // a look at the game before joining (an invite link): seats nobody, changes nothing
       if (seat >= 0) return 'quiet';
-      const why = !s.created ? 'gone' : this.game ? 'started' : s.seats.length >= 4 ? 'full' : null;
+      const why = !s.created ? 'gone' : this.playing ? 'started' : s.seats.length >= 4 ? 'full' : null;
       io.send(conn, { t: 'peek', code: s.code, ok: !why, why, label: label(s.code), seats: s.created ? s.seats.length : 0, opts: s.created ? { table: s.opts.table, deck: s.opts.deck } : null });
       return 'quiet';
     }
@@ -302,6 +387,7 @@ class Room {
             io.send(old, { t: 'gone', text: 'This game was opened somewhere else.' });
             io.close(old);
           }
+          this.arriving();
           s.seats[k].conn = conn;
           io.send(conn, { t: 'joined', code: s.code, token: msg.token });
           this.fixHost();
@@ -310,9 +396,10 @@ class Room {
         }
         if (msg.t === 'resume') return io.send(conn, { t: 'gone', text: 'Your seat in that game is gone.' });
       }
-      if (this.game) return fail('That game has already started.');
+      if (this.playing) return fail('That game has already started.'); // after a game ends, you can join for the next one
       if (s.seats.length >= 4) return fail('That game is full.');
       if (s.open && this.banned(conn)) return fail('The host removed you from this game.');
+      this.arriving();
       const token = io.token();
       s.seats.push({ name: this.cleanName(msg.name, 'Player ' + (s.seats.length + 1)), kind: 'human', color: this.colorFor(msg.color), conn, token });
       io.send(conn, { t: 'joined', code: s.code, token });
@@ -338,6 +425,10 @@ class Room {
       s.seats.push({ name: this.cleanName(BOT_NAMES[s.seats.filter((x) => x.kind === 'bot').length % 3], 'Computer'), kind: 'bot', color: this.colorFor(null) });
       return this.broadcast(null);
     }
+    if (msg.t === 'lobby' && isHost) {
+      if (!this.over) return;
+      return this.toLobby();
+    }
     if (msg.t === 'color') {
       // your own seat, or (for the host) a computer's. Not while a game is being played.
       const k = msg.seat == null ? seat : msg.seat | 0;
@@ -353,7 +444,7 @@ class Room {
         return fail(`${owner.name} already has ${c.name.toLowerCase()}.`);
       }
       x.color = c.id;
-      if (this.game) this.game.players[k].color = c.id; // the finished game's table shows it too
+      if (this.game && this.game.players[k]) this.game.players[k].color = c.id; // the finished game's table shows it too
       return this.broadcast(null);
     }
     if (msg.t === 'remove' && isHost && !this.game) {
@@ -387,6 +478,25 @@ class Room {
       this.broadcast({ p: seat, move });
       return this.schedule();
     }
+    if (msg.t === 'nudge' || msg.t === 'cover') {
+      // someone is waiting for a player who is connected but not playing
+      const g = this.game;
+      const x = this.playing ? s.seats[g.turn] : null;
+      if (!x || x.kind === 'bot' || !x.conn || g.turn === seat) return 'quiet';
+      const idle = io.now() - s.turnAt;
+      if (msg.t === 'nudge') {
+        if (idle < this.cfg.nudgeMs || io.now() - (this.nudged[conn] || 0) < 10000) return 'quiet';
+        this.nudged[conn] = io.now();
+        io.send(x.conn, { t: 'nudge', seat });
+        return 'quiet';
+      }
+      if (idle < this.cfg.coverMs) return fail(`Give ${x.name} a little longer.`);
+      const p = g.turn;
+      const turn = g.turns;
+      // using a wrench takes a second step (the discard): finish the whole turn
+      for (let k = 0; k < 2 && this.playing && g.turns === turn; k++) this.botMove(p, this.bot('normal').chooseMove(g, p), true);
+      return;
+    }
     if (msg.t === 'react') {
       // a quick reaction, shown to everyone at the table. One a second per player; nothing is saved.
       const k = msg.k | 0;
@@ -400,17 +510,23 @@ class Room {
   }
 
   // A connection went away. forGood = they chose to leave (not just a dropped connection).
-  onClose(conn, forGood) {
+  // `at`: when they were last here, if that was a while ago.
+  onClose(conn, forGood, at) {
     const s = this.s;
     delete this.reacted[conn];
+    delete this.nudged[conn];
     const seat = this.seatOf(conn);
     if (seat < 0) return;
     const x = s.seats[seat];
     x.conn = null;
-    x.leftAt = this.io.now();
-    if (!this.game) {
-      s.seats.splice(seat, 1); // in the lobby a seat is simply freed
+    x.leftAt = at || this.io.now();
+    if (forGood && (!this.game || seat >= this.game.players.length)) {
+      // not in a game: the seat is simply freed. (If the connection just dropped, it is held.)
+      const host = s.seats[s.host];
+      s.seats.splice(seat, 1);
+      s.host = s.seats.indexOf(host);
     } else if (forGood) {
+      x.left = true; // a computer's seat only until the table goes back to the waiting room
       x.kind = 'bot'; // mid-game: a computer takes the seat for the rest of the game
       x.token = null;
     }

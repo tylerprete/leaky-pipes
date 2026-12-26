@@ -31,6 +31,10 @@ const FLOOD_N = 40; // messages allowed per socket ...
 const FLOOD_MS = 10 * 1000; // ... in this window (same guard as the Node server)
 const TICK = '{"t":"tick"}'; // exactly what the page sends, so a tick is recognised without parsing
 const TICK_N = 6000; // ticks allowed per socket per window: a four-player game with three computers needs about 1000 a round
+// The page's check that its connection is alive. The platform answers it without waking the room,
+// and remembers when it last did, which is how a phone that went silent is noticed.
+const PING = '{"t":"ping"}';
+const PONG = '{"t":"pong"}';
 const NO_ROOM = "That game code doesn't exist (or the game has ended).";
 
 // Answer a WebSocket request with one message and a close, without keeping the socket.
@@ -48,6 +52,7 @@ const randomCode = () => Array.from(crypto.getRandomValues(new Uint8Array(4)), (
 export class GameRoom extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(PING, PONG));
     this.room = null;
     this.want = null; // timer the room asked for during this event (ms), or null
     // message counts per socket. Kept in memory only: a room is evicted from memory only after
@@ -84,6 +89,12 @@ export class GameRoom extends DurableObject {
       },
       now: () => Date.now(),
       token: () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join(''),
+      // when this socket last sent a ping; null for an older page, which never does
+      seen: (conn) => {
+        const ws = this.ctx.getWebSockets(conn)[0];
+        const at = ws && this.ctx.getWebSocketAutoResponseTimestamp(ws);
+        return at ? at.getTime() : null;
+      },
       // the address a socket came from (kept with the socket), to keep a removed player out of an open game
       addr: (conn) => {
         for (const ws of this.ctx.getWebSockets(conn)) {
@@ -102,6 +113,8 @@ export class GameRoom extends DurableObject {
       // Hard is far too much work for one event here, so it runs a few units per "tick" message
       slice: +this.env.HARD_SLICE || 2,
       thinkMs: +this.env.THINK_MS || 2600,
+      // undefined ones keep the room's own defaults (server/room.js); settable for tests
+      ...Object.fromEntries(Object.entries({ holdMs: 'HOLD_MS', aloneMs: 'ALONE_MS', nudgeMs: 'NUDGE_MS', coverMs: 'COVER_MS', deadMs: 'DEAD_MS' }).filter(([, v]) => this.env[v]).map(([k, v]) => [k, +this.env[v]])),
     };
   }
   idleMs() {
@@ -275,11 +288,12 @@ export class GameRoom extends DurableObject {
     this.alarmAt = null; // the alarm that was pending is this one
     const r = this.room;
     const idleFor = Date.now() - this.at;
-    if (!r.empty && this.kind === 'idle' && idleFor < this.idleMs() - 1000) {
+    const unused = idleFor >= this.idleMs() - 1000;
+    if (!r.empty && this.kind === 'idle' && !unused) {
       // the room has been used since this clean-up was set: look again when it would be due
       return this.arm('idle', this.at + this.idleMs());
     }
-    if (this.kind === 'idle' || r.empty) {
+    if (unused || r.empty) {
       // nothing happened for two hours (or the room was never created): close up
       for (const ws of this.ctx.getWebSockets()) {
         try {
@@ -295,8 +309,15 @@ export class GameRoom extends DurableObject {
       return;
     }
     this.want = null;
-    r.onTimer();
+    const res = r.onTimer();
     if (this.want == null) r.schedule();
+    if (res === 'quiet') {
+      // nothing changed (a player taking their time): look again later, without counting this as use
+      const idleAt = this.at + this.idleMs();
+      const next = this.want == null ? Infinity : Date.now() + this.want;
+      this.want = null;
+      return this.arm(next < idleAt ? 'move' : 'idle', Math.min(next, idleAt));
+    }
     await this.flush();
   }
 }

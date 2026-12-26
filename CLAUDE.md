@@ -11,6 +11,8 @@ online play, house rules and experiment tools in more detail.
   `module.exports`).
 - `src/bot.js`: the computer players (Easy/Normal heuristic, Hard lookahead). `bots/v1.js` is the
   old baseline.
+- `src/lesson.js`: the guided first game. A fixed game on the real engine: the stacked deck, Rusty's
+  moves and the words for each step. A rules change can break its script; `test/lesson.test.js` checks it.
 - `src/ui.js`, `src/style.css`, `src/page.html`, `src/sw.js`: the single-page game and its service
   worker.
 - `server/room.js`: the online room (seats, hidden hands, computer seats, reconnects, colors). Two
@@ -42,6 +44,7 @@ for a while. So:
 
 - New fields in messages and room info must be optional both ways. An old page must work with a
   new server, and a new page with an old server (detect the feature and hide it if it's missing).
+  The server lists its newer features in room info as `can` (server/room.js); check with `netCan()`.
 - Rooms persist in Durable Object storage across deploys. `Room.load` must accept rooms saved by
   older code; fill in defaults there.
 - Games saved in localStorage (`leaky-pipes-v1`) must still load after a change.
@@ -49,12 +52,13 @@ for a while. So:
 
 ## Tests
 
-- `npm test`: engine, room and lobby tests. Fast; run it after every change.
+- `npm test`: engine, guided game, room and lobby tests. Fast; run it after every change.
 - Browser tests use Playwright with Chromium (`require('playwright')`). Claude's cloud environment
   has it preinstalled. Elsewhere, run `npm i -D playwright && npx playwright install chromium`.
   Each test is run with `node test/<name>.js`; most open `docs/index.html`, so build first.
   - `online.js`: full online games against the Node server.
   - `opengames.js`: the Open games list, invite-link look-ups, and an older server (`NO_LOBBY=1`).
+  - `waiting.js`: a host dropping in the waiting room, joining between games, nudging an idle player.
   - `colors.js`: color picking, locally and online.
   - `landscape.js`: a phone held sideways: everything fits, for every table and player count.
   - `pnp.js`, `smoke.js`: pass-and-play, and a full game against a computer.
@@ -62,10 +66,14 @@ for a while. So:
   - `drag.js`, `drag2.js`, `wrenchcard.js`: drag-and-drop on mouse and touch.
   - `offline.js`: the game opens and plays with no connection after one visit.
   - `hard-thread.js`: the Hard computer thinking without freezing the page.
+  - `lesson.js`: the guided first game, who is offered it, and the default table.
   - `valve.js`: turning the water off and on with the winner's valve handle.
 - `cf-*.js` run against `wrangler dev` (they start it themselves): restarts, abuse limits, idle
-  clean-up, Hard on the Worker, the Open games lobby (`cf-lobby.js`). Run them after changing
+  clean-up, Hard on the Worker, the Open games lobby (`cf-lobby.js`),
+  dead connections and held seats (`cf-heartbeat.js`). Run them after changing
   `cloudflare/worker.js` or how rooms are saved.
+- `.github/workflows/test.yml` runs all of these on every pull request and push to `main`. Add new
+  test scripts to its list.
 - Screenshots go to `shots/` (gitignored). Look at them after UI changes, at phone width (390px)
   and desktop width.
 - Add tests for new behavior: room rules in `test/room.test.js`, UI flows as a Playwright script.

@@ -19,4 +19,5 @@ const { chromium } = require('playwright');
   await page.reload(); const resume = await page.$('[data-act="resume"]');
   console.log(JSON.stringify({ s1, hidden: hidden.trim().slice(0, 40), s2, s3, resume: !!resume, errs }));
   await b.close();
+  if (errs.length) process.exitCode = 1;
 })();
