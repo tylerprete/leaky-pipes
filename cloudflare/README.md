@@ -35,7 +35,7 @@ Cloudflare builds and deploys on every push to `main`.
 4. Set the build command to `npm test && npm run build`. If a test fails, the build stops there and the version that is already live stays live.
 5. If asked, pick your `workers.dev` subdomain. It becomes part of the public address.
 
-Other branches get a preview: the build runs `npx wrangler preview`, which uses the `previews` block in `wrangler.jsonc`. Each preview has its own public address, rooms and Open games list, separate from the live site. A new binding or var has to go in both places.
+Other branches get a preview: the build runs `npx wrangler preview`, which uses the `previews` block in `wrangler.jsonc`. Each preview has its own rooms and Open games list, separate from the live site. It has no web address while `preview_urls` is `false`, so for now it only shows that the branch builds and deploys. A new binding or var has to go in both places.
 
 ## Deploy from your machine
 
