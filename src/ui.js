@@ -938,13 +938,14 @@
     const svg = $('board');
     const wrap = $('boardwrap');
     const pl = g.players[ui.view];
+    // the heading first: it takes its height from the board, which is measured next
+    $('mainhead').innerHTML = !live() ? '' : shared() ? `<span class="nm">Shared table</span>${ui.focus != null ? `<span class="following" style="--pc:${colorOf(ui.focus)}">${esc(g.players[ui.focus].name)}</span>` : ''}<button type="button" class="ghost tiny" data-act="fit">${ui.fitAll || ui.focus != null ? 'Follow play' : 'Whole table'}</button>` : badgeHTML(ui.view, { main: true });
+    $('mainhead').style.setProperty('--pc', colorOf(ui.view));
     const aspect = Math.max(0.3, svg.clientWidth / Math.max(1, svg.clientHeight) || (wrap.clientWidth - 20) / Math.max(1, wrap.clientHeight - 60));
     const players = surfaceOf(ui.view);
     const view = shared() ? sharedView(aspect, svg.clientWidth || wrap.clientWidth, svg.clientHeight || wrap.clientHeight - 40) : computeView(pl.board, aspect);
     setViewBox(svg, view);
     svg.setAttribute('aria-label', shared() ? 'The shared table' : pl.name + "'s pipeline");
-    $('mainhead').innerHTML = !live() ? '' : shared() ? `<span class="nm">Shared table</span>${ui.focus != null ? `<span class="following" style="--pc:${colorOf(ui.focus)}">${esc(g.players[ui.focus].name)}</span>` : ''}<button type="button" class="ghost tiny" data-act="fit">${ui.fitAll || ui.focus != null ? 'Follow play' : 'Whole table'}</button>` : badgeHTML(ui.view, { main: true });
-    $('mainhead').style.setProperty('--pc', colorOf(ui.view));
     drawSurface(svg, players, { main: true, view });
     renderOthers();
   }

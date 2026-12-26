@@ -501,3 +501,69 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
 .waitrow { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0; }
 .waitrow .btn { min-height: 44px; }
 #overlay.still .sheet { animation: none; }
+
+/* ---------- a phone held sideways ----------
+   Too short to stack everything: the table takes the full height on the left, and the players,
+   messages, hand and buttons share a column on the right. Row heights stay fixed as messages come
+   and go, so nothing moves under a finger. Keep this block last: it overrides the wide layout. */
+@media (orientation: landscape) and (min-width: 540px) and (max-height: 540px) {
+  #app, #app.with-chips, #app.with-others {
+    max-width: none;
+    grid-template-columns: minmax(0, 1fr) 46%;
+    grid-template-rows: auto minmax(0, 1fr) auto auto auto;
+    gap: 6px 10px;
+    padding: 6px 10px calc(6px + env(safe-area-inset-bottom));
+  }
+  #app { grid-template-areas: "board top" "board ." "board status" "board hand" "board actions"; }
+  #app.with-chips { grid-template-areas: "board top" "board chips" "board status" "board hand" "board actions"; }
+  #app.with-others { grid-template-areas: "board top" "board others" "board status" "board hand" "board actions"; }
+
+  .top { gap: 8px; }
+  .brand { font-size: 19px; white-space: nowrap; }
+  .meta { line-height: 1.15; text-wrap: balance; }
+  .top .ghost { padding: 4px 10px; min-height: 32px; }
+  .top .ghost.icon { padding: 4px 8px; align-items: center; }
+
+  .boardwrap { padding: 6px; }
+  .mainhead { padding: 0 2px 4px; }
+
+  #app.with-others .others { height: auto; gap: 6px; grid-template-columns: repeat(var(--n, 1), minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); }
+  .panel.mini { padding: 3px 6px; }
+  .phead { padding: 0; }
+  @container (max-width: 100px) {
+    .others .phead .wr, .others .phead .ct small { display: none; }
+  }
+  /* the "this card can go here" dot, clear of the counts */
+  .panel.mini.can-play::after, .chip.can-play::after { top: auto; bottom: 6px; }
+
+  .chips { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; align-content: center; padding: 0; overflow: hidden; }
+  .chips .chip { min-width: 0; padding: 1px 8px; gap: 0 6px; font-size: 13px; line-height: 16px; }
+  .chips .chip .tags { height: 14px; min-height: 0; line-height: 14px; overflow: hidden; }
+  .chips .chip .bar { display: none; }
+
+  /* four lines: a long prompt takes up to three of them, recent events the rest */
+  .status { display: block; height: 68px; min-height: 0; overflow: hidden; font-size: 13px; line-height: 16px; }
+  .status .prompt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+  .status .log { font-size: 12px; }
+
+  .hand { --card: min(66px, 16vh, calc((46vw - 30px) / 6)); gap: 4px; min-height: calc(var(--card) * 1.4 + 10px); }
+  /* sized for six cards, so drawing one doesn't resize the rest */
+  .hcard { flex: none; width: var(--card); }
+
+  .actions { position: relative; min-height: 44px; flex-wrap: nowrap; gap: 4px; }
+  .actions > .btn { flex: 1 1 0; min-width: 0; flex-direction: column; justify-content: center; gap: 2px; padding: 3px 2px; font-size: 12px; line-height: 1.1; }
+  .actions > .btn.emoji { font-size: 20px; }
+  .reactrow { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 5; flex-wrap: nowrap; gap: 2px; padding: 4px; background: #0f171d; border: 1px solid var(--line); border-radius: 12px; }
+  .reactrow .btn.emoji { flex: 0 1 44px; min-width: 0; justify-content: center; padding: 4px 0; width: 44px; }
+
+  #overlay { padding: 8px; }
+  .sheet { padding: 14px 16px; gap: 10px; }
+  /* over the table, clear of the hand and buttons */
+  #toast { left: 27%; bottom: calc(14px + env(safe-area-inset-bottom)); max-width: 48%; }
+  #reacts { left: 27%; }
+}
+/* the smallest phones: the name gives its room to the counts, which would wrap and push the rest down */
+@media (orientation: landscape) and (min-width: 540px) and (max-width: 640px) and (max-height: 540px) {
+  .brand { display: none; }
+  .meta { text-align: left; }
+}
