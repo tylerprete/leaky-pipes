@@ -446,6 +446,23 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
 .netseat { grid-template-columns: auto 1fr auto; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; margin: 6px 0; background: #1d272f; }
 .netseat .nm { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .netseat small { font: 600 11px/1 var(--body); color: var(--muted); margin-left: 6px; }
+/* Open games list and the host's "Open to anyone" switch */
+#opengames:empty { display: none; }
+.opengame { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; margin: 6px 0; background: #1d272f; display: grid; gap: 6px; }
+.opengame .og-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.opengame .og-name { font-weight: 700; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.opengame .og-code { font: 600 12px/1 var(--display); letter-spacing: .14em; color: var(--muted); }
+.opengame .og-dots { margin-left: auto; display: flex; gap: 4px; }
+.opengame .og-dots .dot { width: 12px; height: 12px; }
+.opengame .og-dots .dot.bot { opacity: .55; }
+.opengame .og-bottom { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.opengame .og-bottom .muted { font-size: 13px; }
+.opengame .og-bottom .btn { padding-top: 8px; padding-bottom: 8px; min-width: 76px; justify-content: center; }
+.sheet .muted.fine { font-size: 12px; margin-top: 4px; }
+.openswitch { display: flex; gap: 10px; align-items: flex-start; padding: 10px; border: 1px solid var(--line); border-radius: 8px; margin: 10px 0 4px; cursor: pointer; background: #1d272f; }
+.openswitch input { padding: 0; border: 0; width: 22px; height: 22px; margin: 1px 0 0; flex: none; accent-color: var(--water); }
+.openswitch b { display: block; }
+.openswitch small { display: block; color: var(--muted); font-size: 13px; margin-top: 2px; }
 @media (prefers-reduced-motion: reduce) {
   /* no motion: show the finished picture */
   #board .water { stroke-dashoffset: 0; }

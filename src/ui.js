@@ -1114,6 +1114,7 @@
     document.body.classList.toggle('has-modal', !!m);
     if (!m) {
       o.innerHTML = '';
+      lobbySync();
       return;
     }
     if (m.type === 'setup') o.innerHTML = setupHTML();
@@ -1125,6 +1126,7 @@
     else if (m.type === 'log') o.innerHTML = logHTML();
     else if (m.type === 'online') o.innerHTML = onlineHTML();
     o.className = 'show-' + m.type;
+    lobbySync();
     const first = o.querySelector('[data-focus]') || o.querySelector('button');
     if (first && !o.contains(document.activeElement)) first.focus({ preventScroll: true });
   }
@@ -1722,7 +1724,7 @@
   // ---------------------------------------------------------------- events
   document.addEventListener('click', (ev) => {
     if (ui.suppressClick) return;
-    const t = ev.target.closest('[data-act],[data-card],[data-view],[data-i],[data-kind],[data-remove],[data-level],[data-table],[data-deck],[data-netremove],[data-react],[data-pick],[data-color]');
+    const t = ev.target.closest('[data-act],[data-card],[data-view],[data-i],[data-kind],[data-remove],[data-level],[data-table],[data-deck],[data-netremove],[data-netjoin],[data-react],[data-pick],[data-color]');
     if (!t) return;
     audio();
     if (t.dataset.react != null) {
@@ -1753,6 +1755,7 @@
       return renderOverlay();
     }
     if (t.dataset.netremove != null) return netSend({ t: 'remove', seat: +t.dataset.netremove });
+    if (t.dataset.netjoin) return netBegin({ t: 'join', code: t.dataset.netjoin, name: netName(), color: ui.color });
     if (t.dataset.pick) {
       readSeatNames();
       ui.picking = ui.picking === t.dataset.pick ? null : t.dataset.pick;
@@ -1882,6 +1885,16 @@
         return netSend({ t: 'start' });
       case 'net-copy':
         return netCopyLink();
+      case 'net-open': {
+        // list this game in Open games (or not); remembered for the next game you host
+        const on = !!t.checked;
+        try {
+          localStorage.setItem(OPEN_KEY, on ? '1' : '0');
+        } catch (e) {
+          /* no storage */
+        }
+        return netSend({ t: 'open', on });
+      }
       case 'net-leave':
         netLeave();
         ui.modal = { type: 'setup' };
@@ -2105,10 +2118,23 @@
       n.code = m.code;
       n.token = m.token;
       netStore({ code: m.code, token: m.token, server: serverUrl() });
+      if (/[?&]room=/.test(location.search) && history.replaceState) {
+        // in the game now: a reload shouldn't offer to join it again
+        const u = new URL(location.href);
+        u.searchParams.delete('room');
+        history.replaceState(history.state, '', u.href);
+      }
       return;
     }
     if (m.t === 'room') {
       if (!n.room || n.room.started !== m.started) ui.picking = null; // a game began or ended: close any picker
+      const people = (r) => (r ? r.seats.filter((x) => x.kind !== 'bot').length : 0);
+      if (n.room && !m.started && m.host === m.seat && people(m) > people(n.room)) {
+        // someone joined your game: a chime, and a count in the tab title if you're looking elsewhere
+        sfx.repair();
+        if (document.hidden) document.title = `(${(ui.joins = (ui.joins || 0) + 1)}) ${BASE_TITLE}`;
+      }
+      if (!n.room && 'open' in m && m.host === m.seat && !m.open && n.first && n.first.t === 'create' && openPref()) netSend({ t: 'open', on: true });
       n.room = m;
       if (!m.started && !ui.game) ui.modal = { type: 'online' };
       return ui.modal && ui.modal.type === 'online' ? renderOverlay() : render();
@@ -2122,12 +2148,15 @@
       return;
     }
     if (m.t === 'gone') {
+      const wasIn = !!n.code;
+      if (!wasIn && n.first) lobbyForget(n.first.code);
       netLeave();
-      ui.modal = { type: 'setup' };
+      ui.modal = { type: wasIn ? 'setup' : 'online' };
       toast(m.text || 'That game is no longer available.');
       return render();
     }
     if (m.t === 'error') {
+      if (!n.room && n.first && n.first.t === 'join') lobbyForget(n.first.code); // full or started: off the list
       sfx.nope();
       toast(m.text);
       if (ui.game) ui.busy = ui.game.turn !== ui.viewer || ui.game.phase === 'over';
@@ -2201,11 +2230,13 @@
     if (!room) {
       const busy = n && n.status === 'connecting';
       const code = (ui.modal && ui.modal.code) || '';
+      const peek = ui.modal && ui.modal.peek;
       return `<div class="sheet setup online" role="dialog" aria-modal="true" aria-labelledby="on-h">
         <h2 id="on-h">Play <span>online</span></h2>
-        <p>Everyone plays in their own browser. One person creates a game and shares the 4-letter code.</p>
+        <p id="peekline" class="${peek && !peek.ok ? 'muted warn' : 'muted'}">${peekHTML(peek, code)}</p>
         <label class="field"><span>Your name</span><input id="net-name" maxlength="14" autocomplete="off" value="${esc(ui.netName || '')}" placeholder="Your name" ${code ? '' : 'data-focus'}></label>
-        <h3>Join a game</h3>
+        <div id="opengames">${openGamesHTML()}</div>
+        <h3>Join with a code</h3>
         <div class="joinrow"><input id="net-code" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="CODE" value="${esc(code)}" aria-label="Game code"><button type="button" class="btn ${code ? 'primary' : ''}" data-act="net-join" ${busy ? 'disabled' : ''} ${code ? 'data-focus' : ''}>Join</button></div>
         <h3>Or start one</h3>
         <p class="muted">${OPT_LABEL[ui.table]} · ${ui.deck === 'tuned' ? 'Tuned' : 'Original'} deck. Change these on the previous screen.</p>
@@ -2225,6 +2256,7 @@
       <h2 id="on-h">Game <span class="code">${esc(room.code)}</span></h2>
       <p>${host ? 'Share this code or the invite link. Start when everyone is in.' : `Waiting for ${esc(room.seats[room.host] ? room.seats[room.host].name : 'the host')} to start the game.`}${n.status === 'reconnecting' ? ' <b>Reconnecting…</b>' : ''}</p>
       <div class="row"><button type="button" class="btn" data-act="net-copy">Copy invite link</button></div>
+      ${'open' in room && !room.started && (host || room.open) ? openSwitchHTML(room, host) : ''}
       <h3>Players</h3>
       ${seats}
       <p class="muted">${room.seats.length} of 4 seats · ${OPT_LABEL[room.opts.table]} · ${room.opts.deck === 'tuned' ? 'Tuned' : 'Original'} deck${room.seats.some((s) => s.kind === 'bot') ? ' · Computers: ' + room.opts.level : ''}</p>
@@ -2235,6 +2267,174 @@
       </div>
     </div>`;
   }
+  function openSwitchHTML(room, host) {
+    if (!host) return '<p class="muted">This game is listed in Open games, so anyone can join.</p>';
+    return `<label class="openswitch"><input type="checkbox" data-act="net-open" ${room.open ? 'checked' : ''}><span><b>Open to anyone</b><small>${room.open ? 'Listed in Open games, so anyone can join, and you can remove anyone. Use a nickname, not your real name.' : 'List this game in Open games so anyone can join.'}</small></span></label>`;
+  }
+
+  // ---- Open games: the public list of games waiting for players (server/lobby.js)
+  // The online sheet watches the list over its own socket while it's on screen. A server that
+  // doesn't have the list (an older one) answers with an error or nothing, and the section stays hidden.
+  const OPEN_KEY = 'leaky-pipes-open';
+  const BASE_TITLE = document.title;
+  const openPref = () => {
+    try {
+      return localStorage.getItem(OPEN_KEY) === '1';
+    } catch (e) {
+      return false;
+    }
+  };
+  function lobbySync() {
+    const want = !!(serverUrl() && !ui.lobbyOff && !document.hidden && ui.modal && ui.modal.type === 'online' && !(ui.net && ui.net.room));
+    if (want && !ui.lobby) lobbyOpen();
+    else if (!want && ui.lobby) lobbyClose();
+  }
+  function lobbyOpen() {
+    const L = (ui.lobby = { ws: null, rooms: null });
+    let ws;
+    try {
+      ws = L.ws = new WebSocket(serverUrl() + '/ws?lobby=1');
+    } catch (e) {
+      ui.lobby = null;
+      ui.lobbyOff = true;
+      return;
+    }
+    const off = () => {
+      // this server has no list: don't ask again until the page is reloaded
+      if (ui.lobby !== L) return;
+      ui.lobbyOff = true;
+      lobbyClose();
+    };
+    L.wait = setTimeout(() => !L.rooms && off(), 5000);
+    ws.onopen = () => ws.send(JSON.stringify({ t: 'watch' }));
+    ws.onmessage = (e) => {
+      let m;
+      try {
+        m = JSON.parse(e.data);
+      } catch (err) {
+        return;
+      }
+      if (ui.lobby !== L) return;
+      if (m.t === 'rooms' && Array.isArray(m.rooms)) {
+        L.rooms = m.rooms.filter((r) => r && /^[A-Z]{4}$/.test(r.code)).slice(0, 10);
+        return lobbyShow();
+      }
+      if (m.t === 'gone' || (m.t === 'error' && !L.rooms)) off();
+    };
+    ws.onclose = () => {
+      if (ui.lobby !== L) return;
+      if (!L.rooms) return off();
+      // dropped after it worked: try again shortly
+      lobbyClose();
+      setTimeout(lobbySync, 3000);
+    };
+  }
+  function lobbyClose() {
+    const L = ui.lobby;
+    ui.lobby = null;
+    if (!L) return;
+    clearTimeout(L.wait);
+    if (L.ws) {
+      L.ws.onclose = null;
+      try {
+        L.ws.close();
+      } catch (e) {
+        /* already closed */
+      }
+    }
+    lobbyShow();
+  }
+  // A game turned out to be full, started or gone: take it off this page's copy of the list.
+  function lobbyForget(code) {
+    if (!ui.lobby || !ui.lobby.rooms || !code) return;
+    ui.lobby.rooms = ui.lobby.rooms.filter((r) => r.code !== code);
+    lobbyShow();
+  }
+  // Update just the list, so a name being typed on the sheet isn't disturbed.
+  function lobbyShow() {
+    const el = $('opengames');
+    if (el) el.innerHTML = openGamesHTML();
+  }
+  function openGamesHTML() {
+    const L = ui.lobby;
+    if (!L || !L.rooms) return '';
+    const busy = ui.net && ui.net.status === 'connecting';
+    const rows = L.rooms
+      .map((r) => {
+        const seats = Array.isArray(r.seats) ? r.seats.slice(0, 4) : [];
+        const o = r.opts || {};
+        const dots = seats.map((x, i) => `<span class="dot${x.kind === 'bot' ? ' bot' : ''}" style="background:${hexOf(x.color, i)}"></span>`).join('');
+        const who = seats.filter((x) => x.kind !== 'bot').length;
+        const bots = seats.length - who;
+        const desc = `${seats.length} of 4 seats taken: ${who} ${who === 1 ? 'person' : 'people'}${bots ? `, ${bots} ${bots === 1 ? 'computer' : 'computers'}` : ''}`;
+        return `<div class="opengame"><div class="og-top"><span class="og-name">${esc(String(r.label || 'Open game'))}</span><span class="og-code">${esc(r.code)}</span><span class="og-dots" role="img" aria-label="${desc}" title="${desc}">${dots}</span></div><div class="og-bottom"><span class="muted">${seats.length} of 4 · ${OPT_LABEL[o.table] || 'Classic table'} · ${o.deck === 'classic' ? 'Original' : 'Tuned'} deck</span><button type="button" class="btn primary" data-netjoin="${esc(r.code)}" ${busy ? 'disabled' : ''} aria-label="Join ${esc(String(r.label || r.code))}">Join</button></div></div>`;
+      })
+      .join('');
+    return `<h3>Open games</h3>${rows || '<p class="muted">No open games right now. Start one and turn on “Open to anyone”, or send friends an invite link.</p>'}<p class="muted fine">Strangers can join open games. Use a nickname, not your real name.</p>`;
+  }
+
+  // ---- invite links: look at the game before joining (room.js "peek")
+  function peekHTML(p, code) {
+    if (!code) return 'Everyone plays in their own browser. Join an open game, use a friend’s code, or start your own.';
+    if (!p) return `Joining game <b>${esc(code)}</b>. Type your name and tap Join.`;
+    const c = `<b>${esc(code)}</b>`;
+    if (p.ok) return `Game ${c}: ${p.seats | 0} of 4 seats taken · ${OPT_LABEL[(p.opts || {}).table] || 'Classic table'} · ${(p.opts || {}).deck === 'classic' ? 'Original' : 'Tuned'} deck. Type your name and tap Join.`;
+    const why = { started: 'has already started', full: 'is full' }[p.why] || 'doesn’t exist any more (or the game has ended)';
+    return `Game ${c} ${why}. Pick an open game or start your own.`;
+  }
+  function netPeek(code) {
+    let ws;
+    try {
+      ws = new WebSocket(serverUrl() + '/ws?room=' + encodeURIComponent(code));
+    } catch (e) {
+      return;
+    }
+    let t = null;
+    const done = (p) => {
+      clearTimeout(t);
+      ws.onclose = ws.onmessage = null;
+      try {
+        ws.close();
+      } catch (e) {
+        /* already closed */
+      }
+      const m = ui.modal;
+      if (!p || !m || m.type !== 'online' || m.code !== code || (ui.net && ui.net.room)) return; // an older server, or moved on
+      m.peek = p;
+      const el = $('peekline');
+      if (el) {
+        el.innerHTML = peekHTML(p, code);
+        el.className = p.ok ? 'muted' : 'muted warn';
+      }
+    };
+    t = setTimeout(() => done(null), 5000);
+    ws.onopen = () => ws.send(JSON.stringify({ t: 'peek', code }));
+    ws.onmessage = (e) => {
+      let m = null;
+      try {
+        m = JSON.parse(e.data);
+      } catch (err) {
+        /* not for us */
+      }
+      if (m && m.t === 'peek') done(m);
+      else if (m && m.t === 'gone') done({ ok: false, why: 'gone' });
+      else done(null);
+    };
+    ws.onclose = () => done(null);
+  }
+  // The host's page keeps a listed game in the list while it waits (the lobby forgets quiet games).
+  setInterval(() => {
+    const n = ui.net;
+    if (n && n.room && n.room.open && !n.room.started && n.room.host === n.room.seat && n.ws && n.ws.readyState === 1) n.ws.send('{"t":"here"}');
+  }, 60000);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && ui.joins) {
+      ui.joins = 0;
+      document.title = BASE_TITLE;
+    }
+    lobbySync();
+  });
+
   document.addEventListener('visibilitychange', () => {
     const n = ui.net;
     if (!document.hidden && n && n.code && (!n.ws || n.ws.readyState > 1)) {
@@ -2270,7 +2470,10 @@
       // pick up the online game this browser was in
       ui.net = { room: null, tries: 0, code: back.code, token: back.token };
       netBegin({ t: 'resume', code: back.code, token: back.token });
-    } else if (room) ui.modal = { type: 'online', code: room };
+    } else if (room) {
+      ui.modal = { type: 'online', code: room };
+      netPeek(room);
+    }
   }
   render();
   // Offline support: a service worker keeps a copy of this page so it opens with no connection

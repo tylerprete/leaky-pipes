@@ -17,12 +17,17 @@ const path = require('path');
 const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 const { Room } = require('./room.js');
+const { Lobby } = require('./lobby.js');
 
 const PORT = +process.env.PORT || 8787;
 const MAX_ROOMS = +process.env.MAX_ROOMS || 500;
 const IDLE_MS = 2 * 60 * 60 * 1000; // rooms are dropped after two quiet hours
 const CFG = { awayMs: +process.env.AWAY_MS || 30000, botMs: +process.env.BOT_MS || 900, maxLevel: process.env.MAX_LEVEL || 'hard' };
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ';
+// NO_LOBBY=1 runs the server as it was before the Open games list (for compatibility tests)
+const lobby = process.env.NO_LOBBY ? null : new Lobby(() => Date.now(), { ttlMs: +process.env.LOBBY_TTL_MS || undefined });
+const watchers = new Set(); // conn ids of pages looking at the Open games list
+const MAX_WATCHERS = 500;
 
 const rooms = new Map(); // code -> { room, timer }
 const conns = new Map(); // conn id -> ws
@@ -57,6 +62,7 @@ function makeRoom(code) {
       },
       now: () => Date.now(),
       token: () => crypto.randomBytes(16).toString('hex'),
+      addr: (conn) => (conns.get(conn) || {}).addr || '',
     },
     code,
     CFG
@@ -76,10 +82,32 @@ function drop(code) {
   if (!e) return;
   clearTimeout(e.timer);
   rooms.delete(code);
+  if (lobby && lobby.drop(code)) pushRooms();
+}
+// Tell the lobby about a room whose entry may have changed (again: a keep-alive).
+function relist(e, again) {
+  if (!lobby) return;
+  const u = e.room.listingUpdate(again);
+  if (u && (u.set ? lobby.set(e.room.s.code, u.set) : lobby.drop(e.room.s.code))) pushRooms();
+}
+function pushRooms() {
+  const v = lobby.view();
+  for (const c of watchers) sendTo(c, v);
 }
 
 function handle(ws, msg) {
   if (!ws.code) {
+    if (msg.t === 'watch' && lobby) {
+      if (!watchers.has(ws.id) && watchers.size >= MAX_WATCHERS) return sendTo(ws.id, { t: 'error', text: 'The list of open games is busy. Try again later.' });
+      watchers.add(ws.id);
+      return sendTo(ws.id, lobby.view());
+    }
+    if (msg.t === 'unwatch') return void watchers.delete(ws.id);
+    if (msg.t === 'peek') {
+      const p = rooms.get(String(msg.code || '').toUpperCase().trim());
+      if (!p) return sendTo(ws.id, { t: 'gone', text: "That game code doesn't exist (or the game has ended)." });
+      return p.room.onMessage(ws.id, msg);
+    }
     if (msg.t === 'create') {
       if (rooms.size >= MAX_ROOMS) return sendTo(ws.id, { t: 'error', text: 'The server is full right now. Try again later.' });
       ws.code = newCode();
@@ -92,9 +120,11 @@ function handle(ws, msg) {
   }
   const e = rooms.get(ws.code);
   if (!e) return;
-  e.room.onMessage(ws.id, msg);
+  watchers.delete(ws.id); // in a game now
+  const r = e.room.onMessage(ws.id, msg);
   if (e.room.seatOf(ws.id) < 0) ws.code = null; // not seated (refused, or just left)
   if (e.room.empty) drop(e.room.s.code);
+  else relist(e, r === 'relist');
 }
 
 // ---- http: health check and the game page ----
@@ -132,8 +162,9 @@ const server = http.createServer((req, res) => {
 });
 
 const wss = new WebSocketServer({ server, maxPayload: 16 * 1024, perMessageDeflate: true });
-wss.on('connection', (ws) => {
+wss.on('connection', (ws, req) => {
   ws.id = 'c' + nextConn++;
+  ws.addr = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
   ws.code = null;
   ws.n = 0;
   ws.t0 = Date.now();
@@ -166,7 +197,9 @@ wss.on('connection', (ws) => {
     if (e) {
       guard(() => e.room.onClose(ws.id, false));
       if (e.room.empty) drop(ws.code);
+      else relist(e);
     }
+    watchers.delete(ws.id);
     conns.delete(ws.id);
   });
   ws.on('error', () => {});
@@ -186,7 +219,8 @@ setInterval(() => {
       drop(code);
     }
   }
-}, 25000).unref();
+  if (lobby && lobby.sweep()) pushRooms();
+}, +process.env.SWEEP_MS || 25000).unref();
 
 server.listen(PORT, () => console.log('Leaky Pipes server on port ' + PORT));
 module.exports = { server, rooms };
