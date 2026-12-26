@@ -17,6 +17,8 @@ online play, house rules and experiment tools in more detail.
   hosts share it: `server/server.js` (Node, for local testing) and `cloudflare/worker.js` (one
   Durable Object per room). The worker passes messages straight to the room, so a new message
   type needs only room.js and ui.js.
+- `server/lobby.js`: the public Open games list. On Cloudflare it is one `Lobby` Durable Object
+  that rooms call over RPC when their entry changes (`room.listingUpdate()`).
 - `tools/`: self-play arena, tuning and experiments. Results go to `tools/results/`.
 - `docs/`: build output. Never edit `docs/index.html` or `docs/sw.js` by hand.
 
@@ -47,11 +49,12 @@ for a while. So:
 
 ## Tests
 
-- `npm test`: engine and room tests. Fast; run it after every change.
+- `npm test`: engine, room and lobby tests. Fast; run it after every change.
 - Browser tests use Playwright with Chromium (`require('playwright')`). Claude's cloud environment
   has it preinstalled. Elsewhere, run `npm i -D playwright && npx playwright install chromium`.
   Each test is run with `node test/<name>.js`; most open `docs/index.html`, so build first.
   - `online.js`: full online games against the Node server.
+  - `opengames.js`: the Open games list, invite-link look-ups, and an older server (`NO_LOBBY=1`).
   - `colors.js`: color picking, locally and online.
   - `pnp.js`, `smoke.js`: pass-and-play, and a full game against a computer.
   - `events.js`: the messages shown around computer moves.
@@ -60,8 +63,8 @@ for a while. So:
   - `hard-thread.js`: the Hard computer thinking without freezing the page.
   - `valve.js`: turning the water off and on with the winner's valve handle.
 - `cf-*.js` run against `wrangler dev` (they start it themselves): restarts, abuse limits, idle
-  clean-up, Hard on the Worker. Run them after changing `cloudflare/worker.js` or how rooms are
-  saved.
+  clean-up, Hard on the Worker, the Open games lobby (`cf-lobby.js`). Run them after changing
+  `cloudflare/worker.js` or how rooms are saved.
 - Screenshots go to `shots/` (gitignored). Look at them after UI changes, at phone width (390px)
   and desktop width.
 - Add tests for new behavior: room rules in `test/room.test.js`, UI flows as a Playwright script.
