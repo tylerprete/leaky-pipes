@@ -58,4 +58,5 @@ const { chromium } = require('playwright');
   await page.screenshot({ path: __dirname + '/../shots/desktop.png' });
   console.log(errors.length ? errors.join('\n') : 'no page errors');
   await browser.close();
+  if (errors.length) process.exitCode = 1;
 })();

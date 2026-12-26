@@ -15,4 +15,5 @@ const { chromium } = require('playwright');
   const later = await page.$$eval('#status .log', els => els.map(e => e.textContent + ' op=' + getComputedStyle(e).opacity));
   console.log(JSON.stringify({ right, afterBot, later, errs }));
   await b.close();
+  if (errs.length) process.exitCode = 1;
 })();

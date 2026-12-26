@@ -53,14 +53,14 @@ const state = (page) => page.evaluate(() => {
       const op = await page.evaluate(() => getComputedStyle(document.querySelector('#board .winflow .stream')).opacity);
       assert(+op === 0, `classic: the stream stops once the pipes have run dry (opacity ${op})`);
     }
-    // the sheet may have opened meanwhile; look at the table again, which runs the water anew
-    if (await page.$('[data-act="see-board"]')) {
-      await page.click('[data-act="see-board"]');
-      await page.waitForTimeout(100);
-      s = await state(page);
-      assert(s.flow && !s.off, `${table}: "Look at the table" runs the water again`);
-      await tap();
-    }
+    // the result sheet opens once the water would have poured; wait for it, so that it can't open over
+    // the board halfway through the taps below. "Look at the table" then runs the water anew.
+    await page.waitForSelector('[data-act="see-board"]', { timeout: 20000 });
+    await page.click('[data-act="see-board"]');
+    await page.waitForTimeout(100);
+    s = await state(page);
+    assert(s.flow && !s.off, `${table}: "Look at the table" runs the water again`);
+    await tap();
     await tap();
     s = await state(page);
     assert(s.flow && !s.off && !s.svgOff && s.turning === 1, `${table}: tapping it again turns the water back on`);

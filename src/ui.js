@@ -890,7 +890,8 @@
         const [x, y] = pos(tapValve);
         const hx = cellPiece(tapValve, players).flip ? 8 : 42;
         const vbw = (ui.vbTarget || ui.vb || vb)[2];
-        const scale = svg.clientWidth && vbw ? svg.clientWidth / vbw : 1;
+        const vbh = (ui.vbTarget || ui.vb || vb)[3];
+        const scale = svg.clientWidth && vbw ? Math.min(svg.clientWidth / vbw, svg.clientHeight / vbh) : 1;
         const r = Math.max(CH * 0.6, 44 / scale);
         out += `<circle class="hit go tap" data-i="${tapValve}" cx="${x + (hx + 25) / 2}" cy="${y + 35}" r="${r.toFixed(1)}"><title>${waterIsOff() ? 'Turn the water on' : 'Turn the water off'}</title></circle>`;
       }
@@ -1023,9 +1024,27 @@
         return `<div class="log ${l.kind}${keep}" style="animation-delay:${left.toFixed(2)}s">${esc(l.text)}</div>`;
       });
     if (extra) lines.push(`<div class="log more" style="animation-delay:${EVENT_SECS}s">+${extra} more · tap for the full log</div>`);
-    $('status').innerHTML = `<div class="prompt">${esc(prompt)}</div>` + lines.join('');
+    $('status').innerHTML = `<div class="prompt">${esc(prompt)}</div>` + waitHTML() + lines.join('');
     clearTimeout(ui.statusTimer);
     if (events.length && g.phase !== 'over') ui.statusTimer = setTimeout(() => G() && renderStatus(), (EVENT_SECS + 1.2) * 1000);
+  }
+
+  // Online, waiting for someone who is connected but not playing: after a while, offer a nudge, and
+  // later to have a computer play that one turn. (The server keeps the same times: room.js.)
+  const NUDGE_AFTER = 20500;
+  const COVER_AFTER = 60500;
+  function waitHTML() {
+    const n = ui.net;
+    const g = G();
+    clearTimeout(ui.waitTimer);
+    if (!n || !n.room || !n.turnAt || g.phase === 'over' || g.turn === ui.viewer || !netCan('nudge')) return '';
+    const pl = g.players[g.turn];
+    if (pl.kind === 'bot' || pl.away) return '';
+    const idle = Date.now() - n.turnAt;
+    const next = [NUDGE_AFTER, COVER_AFTER].find((t) => idle < t);
+    if (next) ui.waitTimer = setTimeout(() => G() && live() && renderStatus(), next - idle + 50);
+    if (idle < NUDGE_AFTER) return '';
+    return `<div class="waitrow"><button type="button" class="btn tiny" data-act="net-nudge" ${Date.now() - (n.nudgedAt || 0) < 10000 ? 'disabled' : ''}>Nudge ${esc(pl.name)}</button>${idle >= COVER_AFTER ? '<button type="button" class="btn tiny" data-act="net-cover">Let a computer play this turn</button>' : ''}</div>`;
   }
 
   function renderHand() {
@@ -1112,6 +1131,8 @@
     const o = $('overlay');
     const m = ui.modal;
     document.body.classList.toggle('has-modal', !!m);
+    const again = !!m && ui.shownModal === m.type; // a redraw of the sheet that's already up: don't slide it in again
+    ui.shownModal = m ? m.type : null;
     if (!m) {
       o.innerHTML = '';
       lobbySync();
@@ -1125,7 +1146,7 @@
     else if (m.type === 'menu') o.innerHTML = menuHTML();
     else if (m.type === 'log') o.innerHTML = logHTML();
     else if (m.type === 'online') o.innerHTML = onlineHTML();
-    o.className = 'show-' + m.type;
+    o.className = 'show-' + m.type + (again ? ' still' : '');
     lobbySync();
     const first = o.querySelector('[data-focus]') || o.querySelector('button');
     if (first && !o.contains(document.activeElement)) first.focus({ preventScroll: true });
@@ -1223,6 +1244,12 @@
     return { sprang, fixed, hit };
   }
 
+  // Online: people who joined after this game ended. They play from the next one.
+  function nextUpHTML() {
+    const room = ui.net && ui.net.room;
+    const who = room ? room.seats.slice(G().players.length).map((x) => esc(x.name)) : [];
+    return who.length ? `<p>${who.join(' and ')} will play in the next game.</p>` : '';
+  }
   function overHTML() {
     const g = G();
     const w = g.winner;
@@ -1242,9 +1269,11 @@
       <p>${w >= 0 ? `Water's flowing: ${LP.progressOf(g.players[w].board)} pipes from valve to spout in ${rounds} rounds.` : 'Nobody could finish.'}</p>
       <table class="stats"><thead><tr><th></th><th>Pipes</th><th>Leaks sprung</th><th>Leaks taken</th><th>Repairs</th></tr></thead><tbody>${rows}</tbody></table>
       ${ui.net && ui.net.room ? ui.net.room.seats.map((x, i) => swatchesHTML('N' + i, ui.net.room.seats, i)).join('') : ''}
+      ${nextUpHTML()}
       <div class="row end">
         <button type="button" class="btn" data-act="see-board">Look at the table</button>
         <button type="button" class="btn" data-act="setup">${ui.net ? 'Leave' : 'Change players'}</button>
+        ${ui.net && netHost() && netCan('lobby') ? '<button type="button" class="btn" data-act="net-lobby">Change players or table</button>' : ''}
         ${ui.net && !netHost() ? '<button type="button" class="btn primary" disabled>Waiting for the host</button>' : '<button type="button" class="btn primary" data-act="again" data-focus>Play again</button>'}
       </div>
     </div>`;
@@ -1752,6 +1781,7 @@
       readSeatNames();
       ui.table = t.dataset.table;
       savePrefs();
+      netOpts({ table: ui.table });
       return renderOverlay();
     }
     if (t.dataset.netremove != null) return netSend({ t: 'remove', seat: +t.dataset.netremove });
@@ -1783,11 +1813,13 @@
       readSeatNames();
       ui.deck = t.dataset.deck;
       savePrefs();
+      netOpts({ deck: ui.deck });
       return renderOverlay();
     }
     if (t.dataset.level) {
       ui.level = t.dataset.level;
       savePrefs();
+      netOpts({ level: ui.level });
       return renderOverlay();
     }
     if (t.dataset.kind) {
@@ -1881,6 +1913,16 @@
       }
       case 'net-addbot':
         return netSend({ t: 'addbot' });
+      case 'net-lobby':
+        return netSend({ t: 'lobby' });
+      case 'net-nudge':
+        if (!ui.net) return;
+        ui.net.nudgedAt = Date.now();
+        setTimeout(() => live() && renderStatus(), 10100);
+        netSend({ t: 'nudge' });
+        return renderStatus();
+      case 'net-cover':
+        return netSend({ t: 'cover' });
       case 'net-start':
         return netSend({ t: 'start' });
       case 'net-copy':
@@ -1947,8 +1989,8 @@
     if (ui.sound) sfx.place();
     renderMeta();
   });
-  $('status').addEventListener('click', () => {
-    if (!live() || ui.modal) return;
+  $('status').addEventListener('click', (ev) => {
+    if (!live() || ui.modal || ev.target.closest('button')) return;
     ui.gen++;
     ui.busy = false;
     ui.modal = { type: 'log' };
@@ -1991,6 +2033,9 @@
   // Without one, none of this shows and the game is the same static page as ever.
   const NET_KEY = 'leaky-pipes-online-v1';
   const BUILT_SERVER = '__LEAKY_SERVER__';
+  // The copy on GitHub Pages has no server of its own: it plays online through the main site.
+  const PAGES_HOST = 'tylerprete.github.io';
+  const HOME = 'https://leaky-pipes.psyonic.workers.dev';
   const QS = new URLSearchParams(location.search);
   function serverUrl() {
     let u = window.LEAKY_SERVER || QS.get('server') || '';
@@ -2001,6 +2046,7 @@
       /* no storage */
     }
     if (!u && BUILT_SERVER.indexOf('LEAKY_SERVER') < 0) u = BUILT_SERVER;
+    if (!u && location.hostname === PAGES_HOST) u = HOME;
     return u.replace(/^http/, 'ws').replace(/\/+$/, '');
   }
   const netStore = (v) => {
@@ -2018,6 +2064,12 @@
       return null;
     }
   };
+  // Does this server know a feature? Older ones don't say, and then it stays hidden.
+  const netCan = (what) => !!(ui.net && ui.net.room && Array.isArray(ui.net.room.can) && ui.net.room.can.includes(what));
+  // The host changing the table, deck or computers in the waiting room.
+  function netOpts(o) {
+    if (netHost() && !ui.net.room.started) netSend({ t: 'opts', opts: o });
+  }
   const netHost = () => !!(ui.net && ui.net.room && ui.net.room.host === ui.net.room.seat);
   // The picker key for an online seat whose color you may change (yours, or a computer's if
   // you're the host), between games only. Null if not, or if the server doesn't know colors yet.
@@ -2065,16 +2117,17 @@
       renderOverlay();
     };
     ws.onmessage = (e) => {
+      n.heard = Date.now();
       let m;
       try {
         m = JSON.parse(e.data);
       } catch (err) {
         return;
       }
-      netMessage(m);
+      if (m.t !== 'pong') netMessage(m);
     };
     ws.onclose = () => {
-      if (ui.net !== n) return;
+      if (ui.net !== n || n.ws !== ws) return;
       if (!n.code) {
         // never got into a game
         ui.net = null;
@@ -2088,6 +2141,26 @@
     };
     render();
   }
+  // A connection can die without either end being told (a phone changing networks). So the page asks
+  // for a sign of life now and then, and reconnects if none comes.
+  const PING_MS = 20000;
+  const PONG_MS = 8000;
+  function netPing() {
+    const n = ui.net;
+    const ws = n && n.ws;
+    if (!n || !n.code || !ws || ws.readyState !== 1 || !netCan('ping') || n.pinging) return;
+    const at = Date.now();
+    n.pinging = true;
+    ws.send('{"t":"ping"}');
+    setTimeout(() => {
+      n.pinging = false;
+      if (ui.net !== n || n.ws !== ws || ws.readyState !== 1 || (n.heard || 0) >= at) return;
+      ws.onclose = null;
+      ws.close();
+      netBegin({ t: 'resume', code: n.code, token: n.token });
+    }, PONG_MS);
+  }
+  setInterval(netPing, PING_MS);
   function netLeave() {
     const n = ui.net;
     if (!n) return;
@@ -2135,11 +2208,31 @@
         if (document.hidden) document.title = `(${(ui.joins = (ui.joins || 0) + 1)}) ${BASE_TITLE}`;
       }
       if (!n.room && 'open' in m && m.host === m.seat && !m.open && n.first && n.first.t === 'create' && openPref()) netSend({ t: 'open', on: true });
+      if ('idle' in m) n.turnAt = Date.now() - m.idle;
       n.room = m;
-      if (!m.started && !ui.game) ui.modal = { type: 'online' };
+      if (!m.started && ui.game && n.gotState) {
+        // the host took the table back to the waiting room
+        ui.gen++;
+        ui.game = null;
+        n.gotState = false;
+        ui.busy = false;
+        ui.sel = null;
+        ui.vb = null;
+        ui.modal = null;
+      }
+      // waiting for a game to start, or joined just after one ended
+      if (!ui.game && (!m.started || m.over)) ui.modal = { type: 'online' };
       return ui.modal && ui.modal.type === 'online' ? renderOverlay() : render();
     }
     if (m.t === 'react') return showReaction(m.seat | 0, m.k | 0);
+    if (m.t === 'nudge') {
+      const by = n.room && n.room.seats[m.seat];
+      sfx.repair();
+      toast(`${by ? by.name : 'Someone'} is waiting for you. It's your turn!`);
+      if (navigator.vibrate) navigator.vibrate(120);
+      if (document.hidden) document.title = 'Your turn! ' + BASE_TITLE;
+      return;
+    }
     if (m.t === 'think') {
       // A Hard computer is thinking on the server, a piece per message from here. The ticks say
       // nothing and decide nothing; they only give the server a reason to run again.
@@ -2192,6 +2285,7 @@
         const mv = ev.move;
         ui.lastActor = ev.p;
         if (ev.p === seat) ui.since[seat] = g.seq;
+        if (ev.p === seat && ev.cover) toast('A computer played your turn because you were away for a while.');
         if (mv.type !== 'discard' && mv.type !== 'pass' && mv.i != null) {
           const target = mv.target != null ? mv.target : ev.p;
           ui.anim = { target, i: mv.i };
@@ -2215,9 +2309,10 @@
   function netCopyLink() {
     const n = ui.net;
     if (!n || !n.code) return;
-    const u = new URL(location.href.split('?')[0]);
+    const viaHome = serverUrl() === HOME.replace(/^http/, 'ws');
+    const u = new URL(viaHome ? HOME : location.href.split('?')[0]);
     u.searchParams.set('room', n.code);
-    if (!window.LEAKY_SERVER && BUILT_SERVER.indexOf('LEAKY_SERVER') >= 0) u.searchParams.set('server', serverUrl());
+    if (!viaHome && !window.LEAKY_SERVER && BUILT_SERVER.indexOf('LEAKY_SERVER') >= 0) u.searchParams.set('server', serverUrl());
     const done = () => toast('Invite link copied.');
     if (navigator.share && /Mobi|Android|iPad|iPhone/.test(navigator.userAgent)) return navigator.share({ title: 'Leaky Pipes', text: 'Join my Leaky Pipes game: ' + n.code, url: u.href }).catch(() => {});
     if (navigator.clipboard) return navigator.clipboard.writeText(u.href).then(done, () => toast(u.href));
@@ -2254,11 +2349,12 @@
       .join('');
     return `<div class="sheet setup online" role="dialog" aria-modal="true" aria-labelledby="on-h">
       <h2 id="on-h">Game <span class="code">${esc(room.code)}</span></h2>
-      <p>${host ? 'Share this code or the invite link. Start when everyone is in.' : `Waiting for ${esc(room.seats[room.host] ? room.seats[room.host].name : 'the host')} to start the game.`}${n.status === 'reconnecting' ? ' <b>Reconnecting…</b>' : ''}</p>
+      <p>${host ? room.over ? 'The last game is over. Start the next one when everyone is in.' : 'Share this code or the invite link. Start when everyone is in.' : `Waiting for ${esc(room.seats[room.host] ? room.seats[room.host].name : 'the host')} to start the ${room.over ? 'next ' : ''}game.`}${n.status === 'reconnecting' ? ' <b>Reconnecting…</b>' : ''}</p>
       <div class="row"><button type="button" class="btn" data-act="net-copy">Copy invite link</button></div>
       ${'open' in room && !room.started && (host || room.open) ? openSwitchHTML(room, host) : ''}
       <h3>Players</h3>
       ${seats}
+      ${host && !room.started ? netOptsHTML(room) : ''}
       <p class="muted">${room.seats.length} of 4 seats · ${OPT_LABEL[room.opts.table]} · ${room.opts.deck === 'tuned' ? 'Tuned' : 'Original'} deck${room.seats.some((s) => s.kind === 'bot') ? ' · Computers: ' + room.opts.level : ''}</p>
       <div class="row end">
         <button type="button" class="btn" data-act="net-leave">Leave</button>
@@ -2266,6 +2362,16 @@
         ${host ? `<button type="button" class="btn primary" data-act="net-start" ${room.seats.length < 2 ? 'disabled' : 'data-focus'}>Start game</button>` : ''}
       </div>
     </div>`;
+  }
+  // The host's choices in the waiting room (the same buttons as the setup sheet).
+  function netOptsHTML(room) {
+    const o = room.opts;
+    const seg = (label, key, now, list) => `<div class="levelrow"><span>${label}</span><span class="seg" role="group" aria-label="${label}">${list.map(([k, text]) => `<button type="button" class="${now === k ? 'on' : ''}" data-${key}="${k}" aria-pressed="${now === k}">${text}</button>`).join('')}</span></div>`;
+    return (
+      seg('Table', 'table', o.table, [['classic', 'Classic'], ['endless', 'Endless'], ['shared', 'Shared']]) +
+      seg('Deck', 'deck', o.deck, [['classic', 'Original'], ['tuned', 'Tuned']]) +
+      (room.seats.some((s) => s.kind === 'bot') ? seg('Computer skill', 'level', o.level, [['easy', 'Easy'], ['normal', 'Normal'], ['hard', 'Hard']]) : '')
+    );
   }
   function openSwitchHTML(room, host) {
     if (!host) return '<p class="muted">This game is listed in Open games, so anyone can join.</p>';
@@ -2428,7 +2534,7 @@
     if (n && n.room && n.room.open && !n.room.started && n.room.host === n.room.seat && n.ws && n.ws.readyState === 1) n.ws.send('{"t":"here"}');
   }, 60000);
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && ui.joins) {
+    if (!document.hidden) {
       ui.joins = 0;
       document.title = BASE_TITLE;
     }
@@ -2440,7 +2546,7 @@
     if (!document.hidden && n && n.code && (!n.ws || n.ws.readyState > 1)) {
       clearTimeout(n.retry);
       netBegin({ t: 'resume', code: n.code, token: n.token });
-    }
+    } else if (!document.hidden) netPing(); // back from another app: is the connection still good?
   });
 
   // ---------------------------------------------------------------- boot

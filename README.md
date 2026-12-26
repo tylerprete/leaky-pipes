@@ -35,11 +35,14 @@ npm run server        # http://localhost:8787 serves the page and the game socke
 - One person creates a game and shares the 4-letter code or invite link. Up to 4 seats, any mix of people and computers.
 - Open games: the host can switch on "Open to anyone" in the waiting room (off by default, remembered). The game then shows in the Open games list on everyone's online sheet, with a Join button, until it starts, fills up, or nobody has been there for 3 minutes. The list shows a made-up label ("Copper Elbow"), the code, seat colors and the table, never names. A player the host removes from an open game can't rejoin it for 10 minutes. The list lives in `server/lobby.js`: in memory on the Node server, one `Lobby` Durable Object on Cloudflare. Servers without it simply hide the section.
 - An invite link looks the game up first ("2 of 4 seats taken, Classic table"), and says at once if it's gone, full or started.
+- In the waiting room a dropped player's seat is held for 2 minutes, or 15 if nobody else is there, so the host can switch to a messages app to send the link. Leaving frees it at once.
+- After a game, friends can join and play from the next one, and the host can go back to the waiting room to change the table, deck, computers or players.
+- If a connected player isn't moving, the others can nudge them after 20 seconds, and after a minute have a computer play that one turn.
 - A dropped player keeps their seat: reopening the page resumes it. After 30 seconds away on their turn, a computer plays for them until they return.
 - On the Node server, games live in memory, so a restart ends them and it must run as a single instance. The Cloudflare version saves each room and has neither limit.
 - Players can send each other quick reactions during a game.
-- To make the GitHub Pages copy offer online play, bake the address in: `LEAKY_SERVER=wss://your-host npm run build`. A `?server=wss://your-host` link also works without rebuilding.
-- Settings: `PORT`, `MAX_ROOMS` (500), `AWAY_MS` (30000), `BOT_MS` (900), `LOBBY_TTL_MS` (180000), `NO_LOBBY` (1 turns the Open games list off, to test older servers).
+- The GitHub Pages copy plays online through the Cloudflare server (`HOME` in `src/ui.js`), and its invite links open the Cloudflare page. To point a build at another server, bake the address in: `LEAKY_SERVER=wss://your-host npm run build`. A `?server=wss://your-host` link also works without rebuilding.
+- Settings: `PORT`, `MAX_ROOMS` (500), `AWAY_MS` (30000), `BOT_MS` (900), `LOBBY_TTL_MS` (180000), `HOLD_MS` (120000), `ALONE_MS` (900000), `NUDGE_MS` (20000), `COVER_MS` (60000), `NO_LOBBY` (1 turns the Open games list off, to test older servers).
 
 Test: `node test/colors.js` picks colors locally and online and checks the shared table's tints. Test: `node test/opengames.js` lists a game, finds and joins it from another browser, checks invite links, expiry and an older server. Test: `node test/online.js` plays a full game with two browsers and a computer, including a reaction, a disconnect and a resume.
 

@@ -63,7 +63,7 @@ const check = (ok, what) => { console.log((ok ? '  ok  ' : 'FAIL  ') + what); if
     for (let k = 0; k < 60; k++) b.send({ t: 'opts', opts: {} });
     await until(() => b.closed != null, 'flooding socket closed');
     check(b.closed === 1008, 'flood: socket closed with a policy code (' + b.closed + ')');
-    await until(() => a.room && a.room.seats.length === 1, 'flooder left the lobby');
+    await until(() => a.room && a.room.seats[1] && !a.room.seats[1].online, 'flooder shown as away');
     check(a.closed == null, 'flood: the other player is untouched');
     const b2 = client('room=' + a.code, '10.0.0.3');
     await b2.open;

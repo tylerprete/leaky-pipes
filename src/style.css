@@ -498,3 +498,6 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
 .swatches .sw:hover:not(:disabled) { box-shadow: 0 0 0 2px var(--muted); }
 .swatches .sw.on { box-shadow: 0 0 0 2.5px var(--ink); }
 .swatches .sw:disabled { opacity: .35; cursor: not-allowed; }
+.waitrow { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0; }
+.waitrow .btn { min-height: 44px; }
+#overlay.still .sheet { animation: none; }

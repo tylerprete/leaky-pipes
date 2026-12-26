@@ -6,13 +6,14 @@
 {
   "name": "leaky-pipes",
   "main": "cloudflare/worker.js",
-  "compatibility_date": "2025-09-01",
+  "compatibility_date": "2026-12-01",
   "workers_dev": true, // serve at leaky-pipes.<subdomain>.workers.dev
   "preview_urls": false,
   // keep request logs and errors so problems on the live Worker can be looked up afterwards
   "observability": { "enabled": true },
-  // the built game page; the Worker runs first so it can point the page at itself
-  "assets": { "directory": "./docs", "binding": "ASSETS", "run_worker_first": true },
+  // the built game page. The Worker runs first for the page itself, so it can point it at this
+  // server; icons and the service worker go straight out, which is free and uses none of the daily requests
+  "assets": { "directory": "./docs", "binding": "ASSETS", "run_worker_first": ["/", "/index.html", "/ws", "/health"] },
   "durable_objects": {
     "bindings": [
       { "name": "ROOMS", "class_name": "GameRoom" },
@@ -40,5 +41,28 @@
     "THINK_MS": "2600", // extra time a Hard computer may take before it moves with what it has
     "BOT_MS": "900", // pause before a computer moves
     "AWAY_MS": "30000" // a computer covers for an absent player after this long
+  },
+  // What a branch gets when Cloudflare's Git build runs `npx wrangler preview` for it. A preview
+  // takes no bindings or vars from the settings above, so repeat here whatever the Worker needs.
+  // Each preview has its own rooms and Open games list (Cloudflare gives it separate Durable
+  // Object storage), and its own limit counters, so it can't touch games on the live site.
+  "previews": {
+    "durable_objects": {
+      "bindings": [
+        { "name": "ROOMS", "class_name": "GameRoom" },
+        { "name": "LOBBY", "class_name": "Lobby" }
+      ]
+    },
+    "ratelimits": [
+      { "name": "CONNECT_LIMIT", "namespace_id": "2101", "simple": { "limit": 120, "period": 60 } },
+      { "name": "CREATE_LIMIT", "namespace_id": "2102", "simple": { "limit": 10, "period": 60 } }
+    ],
+    "vars": {
+      "MAX_LEVEL": "hard",
+      "HARD_SLICE": "2",
+      "THINK_MS": "2600",
+      "BOT_MS": "900",
+      "AWAY_MS": "30000"
+    }
   }
 }

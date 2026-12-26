@@ -82,8 +82,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await D.waitForFunction(() => /doesn.t exist/.test(document.querySelector('#peekline').textContent), null, { timeout: 4000 }).catch(() => fail('invite link to a missing game did not say so'));
 
     // ---- the host's choice is remembered: Ann's next game is listed straight away
-    await A.goto(URL);
+    // (forget the last one before loading: once loaded, the page rejoins it and saves it again)
     await A.evaluate(() => localStorage.removeItem('leaky-pipes-online-v1'));
+    await A.goto(URL);
     const code2 = await create(A, URL, 'Ann');
     await C.waitForSelector(`[data-netjoin="${code2}"]`, { timeout: 4000 }).catch(() => fail('remembered choice: next game not listed'));
     // an invite link to a waiting game says what it opens, joins, and drops ?room= from the address

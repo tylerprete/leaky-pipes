@@ -56,4 +56,5 @@ const table = process.argv[2] || 'classic';
   if (!done) errs.push('never got an attack to try');
   console.log(table, errs.length ? errs.join('\n') : 'attack by drag ok');
   await browser.close();
+  if (errs.length) process.exitCode = 1;
 })();

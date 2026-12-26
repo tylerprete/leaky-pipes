@@ -459,8 +459,8 @@ test('open games: only a waiting, open game with a free seat and a person there 
   assert.strictEqual(h.room.listing(), null, 'full');
   h.say('a', { t: 'remove', seat: 3 });
   assert.ok(h.room.listing(), 'a seat is free again');
-  h.room.onClose('a', false);
-  h.room.onClose('b', false);
+  h.room.onClose('a', true);
+  h.room.onClose('b', true);
   assert.ok(h.room.empty, 'computers alone do not keep a room');
 });
 
@@ -554,6 +554,157 @@ test('open games: rooms saved before the list existed load as private', () => {
   assert.strictEqual(r.s.open, false);
   assert.strictEqual(r.listing(), null);
   assert.strictEqual(r.info(0).open, false);
+});
+
+// ---- the waiting room holds seats; the table reopens between games; idle and dead players
+test('waiting room: a host who drops, alone, keeps the game and their seat', () => {
+  const h = host();
+  h.say('a', { t: 'create', name: 'Ann' });
+  const { token } = h.last('a', 'joined');
+  h.room.onClose('a', false);
+  assert.ok(!h.room.empty, 'the game is still there');
+  assert.strictEqual(h.timer, 15 * 60 * 1000, 'held longer while nobody else is waiting');
+  // a friend opens the invite link ten minutes later; the host's time starts afresh
+  h.clock += 10 * 60 * 1000;
+  h.say('b', { t: 'peek' });
+  assert.strictEqual(h.last('b', 'peek').ok, true);
+  h.say('b', { t: 'join', name: 'Bob' });
+  assert.deepStrictEqual(h.last('b', 'room').seats.map((x) => x.online), [false, true]);
+  assert.strictEqual(h.last('b', 'room').host, 0, 'the host is still the host');
+  assert.strictEqual(h.timer, 2 * 60 * 1000);
+  h.clock += 60000;
+  h.say('a2', { t: 'resume', token });
+  assert.strictEqual(h.last('a2', 'room').seat, 0);
+  assert.strictEqual(h.last('a2', 'room').host, 0);
+  assert.strictEqual(h.timer, null, 'nothing left to wait for');
+});
+
+test('waiting room: a held seat is let go when its time is up, and the host role moves on', () => {
+  const h = host();
+  h.say('a', { t: 'create', name: 'Ann' });
+  h.say('b', { t: 'join', name: 'Bob' });
+  h.room.onClose('a', false);
+  h.clock += 60000;
+  assert.strictEqual(h.room.onTimer(), 'quiet', 'too early: nothing changes');
+  assert.strictEqual(h.timer, 60000);
+  h.clock += 60000;
+  h.room.onTimer();
+  assert.deepStrictEqual(h.last('b', 'room').seats.map((x) => x.name), ['Bob']);
+  assert.strictEqual(h.last('b', 'room').host, 0);
+  h.room.onClose('b', false);
+  h.clock += 15 * 60 * 1000;
+  h.room.onTimer();
+  assert.ok(h.room.empty, 'nobody came back: the room can go');
+});
+
+test('waiting room: choosing to leave frees the seat at once', () => {
+  const h = host();
+  h.say('a', { t: 'create', name: 'Ann' });
+  h.say('b', { t: 'join', name: 'Bob' });
+  h.say('a', { t: 'leave' });
+  assert.deepStrictEqual(h.last('b', 'room').seats.map((x) => x.name), ['Bob']);
+  assert.strictEqual(h.room.s.host, 0);
+  h.say('b', { t: 'leave' });
+  assert.ok(h.room.empty);
+});
+
+// Play the game out with the Normal computer choosing for everyone.
+const finish = (h) => {
+  for (let k = 0; k < 3000 && h.room.game.phase !== 'over'; k++) h.say(connOfTurn(h), { t: 'move', move: aMove(h) });
+  assert.strictEqual(h.room.game.phase, 'over');
+};
+
+test('between games: a friend can join, sees the waiting room, and plays from the next game', () => {
+  const h = twoPlayers();
+  h.say('c', { t: 'join', name: 'Cy' });
+  assert.ok(/already started/.test(h.last('c', 'error').text), 'not in the middle of a game');
+  finish(h);
+  h.say('c', { t: 'peek' });
+  assert.strictEqual(h.last('c', 'peek').ok, true);
+  h.say('c', { t: 'join', name: 'Cy' });
+  assert.strictEqual(h.last('c', 'room').seat, 2);
+  assert.strictEqual(h.last('c', 'room').over, true);
+  assert.strictEqual(h.last('c', 'state'), undefined, 'the finished game is not theirs');
+  h.say('c', { t: 'color', color: 'teal' });
+  assert.strictEqual(h.room.s.seats[2].color, 'teal');
+  const r = Room.load(h.io, JSON.parse(JSON.stringify(h.room.save())));
+  assert.strictEqual(r.s.seats.length, 3, 'and it saves and loads');
+  h.say('a', { t: 'again' });
+  assert.strictEqual(h.last('c', 'state').game.players.length, 3);
+});
+
+test('between games: someone who joined and left again is simply gone', () => {
+  const h = twoPlayers();
+  finish(h);
+  h.say('c', { t: 'join', name: 'Cy' });
+  h.say('c', { t: 'leave' });
+  assert.strictEqual(h.room.s.seats.length, 2);
+});
+
+test('between games: the host can reopen the waiting room and change the table', () => {
+  const h = twoPlayers();
+  h.say('a', { t: 'lobby' });
+  assert.ok(h.room.game, 'not while a game is on');
+  h.say('b', { t: 'leave' }); // a computer finishes Bob's game
+  for (let k = 0; k < 3000 && h.room.game.phase !== 'over'; k++) connOfTurn(h) ? h.say('a', { t: 'move', move: aMove(h) }) : h.room.onTimer();
+  h.say('a', { t: 'lobby' });
+  assert.strictEqual(h.room.game, null);
+  assert.strictEqual(h.last('a', 'room').started, false);
+  assert.deepStrictEqual(h.last('a', 'room').seats.map((x) => x.name), ['Ann'], 'the seat of someone who left is free again');
+  h.say('a', { t: 'opts', opts: { table: 'shared' } });
+  h.say('c', { t: 'join', name: 'Cy' });
+  h.say('a', { t: 'start' });
+  assert.strictEqual(h.last('c', 'state').game.table, 'shared');
+  const k = twoPlayers();
+  finish(k);
+  k.say('b', { t: 'lobby' });
+  assert.ok(k.room.game, 'only the host');
+});
+
+test('idle player: others can nudge, then have a computer play that one turn', () => {
+  const h = twoPlayers();
+  const on = connOfTurn(h);
+  const other = on === 'a' ? 'b' : 'a';
+  assert.strictEqual(h.say(other, { t: 'nudge' }), 'quiet');
+  assert.strictEqual(h.last(on, 'nudge'), undefined, 'too soon');
+  h.clock += 20000;
+  h.say(on, { t: 'nudge' });
+  h.say(other, { t: 'nudge' });
+  h.say(other, { t: 'nudge' });
+  assert.strictEqual(h.sent[on].filter((m) => m.t === 'nudge').length, 1, 'one at a time');
+  const turns = h.room.game.turns;
+  h.say(other, { t: 'cover' });
+  assert.ok(/longer/.test(h.last(other, 'error').text));
+  h.clock += 40000;
+  h.say('z', { t: 'cover' });
+  assert.strictEqual(h.room.game.turns, turns, 'not from outside');
+  h.say(other, { t: 'cover' });
+  assert.strictEqual(h.room.game.turns, turns + 1);
+  assert.strictEqual(connOfTurn(h), other);
+  assert.strictEqual(h.last(on, 'state').ev.cover, true, 'they are told');
+  assert.strictEqual(h.last(other, 'room').idle, 0, 'the clock starts again for the next turn');
+  assert.ok(h.room.s.seats.every((x) => x.kind === 'human' && x.conn), 'they keep their seat');
+});
+
+test('dead connection: a silent player on turn is put away and covered; a live one is left alone', () => {
+  const h = twoPlayers();
+  let seen = h.clock;
+  h.io.seen = () => seen;
+  h.room.schedule();
+  assert.strictEqual(h.timer, 150000);
+  h.clock += 150000;
+  seen = h.clock - 5000;
+  assert.strictEqual(h.room.onTimer(), 'quiet', 'thinking, but alive');
+  assert.strictEqual(h.timer, 145000);
+  const on = connOfTurn(h);
+  const p = h.room.game.turn;
+  h.clock += 145000;
+  h.room.onTimer();
+  assert.deepStrictEqual(h.closed, [on]);
+  assert.strictEqual(h.room.s.seats[p].conn, null);
+  assert.strictEqual(h.timer, 900, 'they have been gone long enough already');
+  h.room.onTimer();
+  assert.notStrictEqual(h.room.game.turn, p);
 });
 
 console.log(`\n${passed} passed`);

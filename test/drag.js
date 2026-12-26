@@ -36,4 +36,5 @@ const { chromium } = require('playwright');
   }
   console.log(errs.length ? errs.join('\n') : 'no errors, no stray ghosts');
   await browser.close();
+  if (errs.length) process.exitCode = 1;
 })();
