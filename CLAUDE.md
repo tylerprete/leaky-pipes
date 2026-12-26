@@ -56,6 +56,7 @@ for a while. So:
   - `online.js`: full online games against the Node server.
   - `opengames.js`: the Open games list, invite-link look-ups, and an older server (`NO_LOBBY=1`).
   - `colors.js`: color picking, locally and online.
+  - `landscape.js`: a phone held sideways: everything fits, for every table and player count.
   - `pnp.js`, `smoke.js`: pass-and-play, and a full game against a computer.
   - `events.js`: the messages shown around computer moves.
   - `drag.js`, `drag2.js`, `wrenchcard.js`: drag-and-drop on mouse and touch.
