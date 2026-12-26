@@ -498,3 +498,13 @@ body.has-modal #app { filter: blur(2px) saturate(.8); }
 .swatches .sw:hover:not(:disabled) { box-shadow: 0 0 0 2px var(--muted); }
 .swatches .sw.on { box-shadow: 0 0 0 2.5px var(--ink); }
 .swatches .sw:disabled { opacity: .35; cursor: not-allowed; }
+
+/* ---------- the guided first game ---------- */
+.firsttime { display: flex; align-items: center; gap: 12px; margin: 10px 0 14px; padding: 12px; border: 1px solid var(--water); border-radius: 12px; background: #1d2f3d; }
+.firsttime p { margin: 0; flex: 1; }
+.firsttime .btn { flex: none; }
+.coach { min-height: 88px; padding: 8px 12px; border-left: 4px solid #f4c95d; border-radius: 10px; background: #26343f; cursor: default; }
+.coach .n { font-size: 12px; font-weight: 600; color: #f4c95d; }
+.coach .prompt { font-weight: 500; font-size: 16px; line-height: 1.35; }
+@media (max-width: 560px) { .coach { min-height: 104px; } } /* room for three lines, so the table keeps its size */
+.btn.hinted { box-shadow: 0 0 0 3px #f4c95d; }

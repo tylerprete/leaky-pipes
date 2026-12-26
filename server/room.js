@@ -278,7 +278,7 @@ class Room {
     if (msg.t === 'create') {
       if (s.created) return fail('That game already exists.');
       s.created = true;
-      s.opts = this.opts(msg.opts, { table: 'classic', deck: 'tuned', level: 'normal' });
+      s.opts = this.opts(msg.opts, { table: 'endless', deck: 'tuned', level: 'normal' });
       const token = io.token();
       s.seats.push({ name: this.cleanName(msg.name, 'Player 1'), kind: 'human', color: this.colorFor(msg.color), conn, token });
       io.send(conn, { t: 'joined', code: s.code, token });

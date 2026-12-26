@@ -1,0 +1,25 @@
+Easy, before (noise 1.6, atk 0.5)
+easy against normal, endless table, tuned deck, 1500 games each
+  2 players: wins 31.9% ±2.4 (even: 50%), 2.30 leaks sprung per game, 19.5 rounds
+  3 players: wins 22.6% ±2.1 (even: 33%), 2.08 leaks sprung per game, 15.3 rounds
+  4 players: wins 19.3% ±2.0 (even: 25%), 1.54 leaks sprung per game, 11.3 rounds
+easy against normal, classic table, tuned deck, 1000 games each
+  2 players: wins 34.3% ±2.9 (even: 50%), 2.74 leaks sprung per game, 23.1 rounds
+  3 players: wins 26.0% ±2.7 (even: 33%), 2.49 leaks sprung per game, 18.0 rounds
+  4 players: wins 19.3% ±2.4 (even: 25%), 2.05 leaks sprung per game, 13.3 rounds
+
+Easy, gentler (noise 3.2, atk 0.5, ammo 0, mercy 0.8)
+easy against normal, endless table, tuned deck, 1500 games each
+  2 players: wins 23.3% ±2.1 (even: 50%), 0.66 leaks sprung per game, 20.4 rounds
+  3 players: wins 12.1% ±1.7 (even: 33%), 0.58 leaks sprung per game, 15.4 rounds
+  4 players: wins 10.4% ±1.5 (even: 25%), 0.47 leaks sprung per game, 11.5 rounds
+easy against normal, classic table, tuned deck, 1000 games each
+  2 players: wins 22.2% ±2.6 (even: 50%), 0.62 leaks sprung per game, 22.8 rounds
+  3 players: wins 10.9% ±1.9 (even: 33%), 0.63 leaks sprung per game, 17.9 rounds
+  4 players: wins 9.2% ±1.8 (even: 25%), 0.50 leaks sprung per game, 13.2 rounds
+normal against normal, endless table, tuned deck, 1000 games each
+  2 players: wins 50.0% ±3.1 (even: 50%), 3.77 leaks sprung per game, 20.4 rounds
+  3 players: wins 33.3% ±2.9 (even: 33%), 3.11 leaks sprung per game, 15.5 rounds
+  4 players: wins 25.0% ±2.7 (even: 25%), 2.35 leaks sprung per game, 11.7 rounds
+
+node tools/levels.js <level> <others> <games> <table>

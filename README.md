@@ -7,13 +7,15 @@ Play it at https://tylerprete.github.io/leaky-pipes/ (GitHub Pages serves `docs/
 ## Modes
 
 - **Tables**:
-  - *Classic*: each player's own table, with the valve at the right edge.
-  - *Endless*: no edges, with the valve in the middle.
+  - *Endless* (the default): each player's own table with no edges and the valve in the middle.
+  - *Classic*: each player's own table, with the valve at the right edge, as in the rulebook.
   - *Shared*: one endless table for everyone. Valves face each other, and pipelines can't run into each other or block the spot in front of another pipeline's open end.
 - **Decks**:
   - *Tuned* (default): a self-play remix with more elbows, very few T's, slightly fewer leaky pipes, and 6 wrench cards (hold one and play it to fix a leak; the card is the discard).
   - *Original*: an estimate of the boxed mix.
 - On Classic and Endless, the other pipelines are shown live next to yours. Tap one to swap it onto the big board, or drag a card over it.
+- **Computer skill**: Easy plays loosely and rarely springs leaks, for new and younger players. Normal is solid, and Hard thinks ahead. `node tools/levels.js easy normal` measures a level.
+- **Guided first game**: newcomers are offered a two-minute game that teaches building, leaks, repairs and winning. It's also under How to play.
 - **Player colors**: tap a player's dot on the setup screen (or your own in an online lobby) to pick from 8 colors. No two players at a table share one. Your pick is remembered and asked for whenever you join. Online, you can change it in the lobby or after a game ends, and the host can recolor computers. The four defaults (blue, orange, green, pink) stay distinguishable with the common kinds of color blindness; `node tools/palette.js` checks that.
 
 ## Online play
@@ -51,6 +53,7 @@ After one visit the game opens with no connection, for games against the compute
 
 - `src/engine.js`: rules engine (placement, leaks, repairs, T's and caps, spout, dead-end analysis, shared-table rules)
 - `src/bot.js`: computer players. A heuristic scorer (Easy/Normal) and a lookahead search (Hard). In the page, Hard runs in a Web Worker built from the engine and bot code already inlined there, so the page stays responsive while it thinks; if the worker can't run, the move is worked out on the page as before.
+- `src/lesson.js`: the guided first game, a fixed seven-turn game that teaches by playing
 - `src/ui.js`, `src/style.css`, `src/page.html`: the single-page game
 - `server/room.js`: the online room logic (seats, hidden hands, computer seats, reconnects)
 - `server/lobby.js`: the Open games list (entries, expiry, what watchers see)
